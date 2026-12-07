@@ -1,13 +1,14 @@
 --[[
-	서율 컴퍼니 스크립트 허브 / Seoyul Company Script Hub
+	서율 컴퍼니 스크립트 허브 / Seoyul Company Script Hub (v2)
 	- 100% 클라이언트 실행기 전용: 서버 명령, RemoteEvent를 쓰지 않습니다.
 	- 위쪽 [CORE 섹션] = 스크립트 데이터 + 안전 실행 엔진 (loadstring + pcall)
-	- 아래쪽 [UI 섹션] = Rayfield UI 연결 (탭, 검색, 즐겨찾기, 알림)
+	- 가운데 [UTIL 섹션] = 클라이언트 유틸 엔진 (걷기 속도·점프력·무한 점프·FPS 부스터·Cleanup)
+	- 아래쪽 [UI 섹션] = Rayfield UI 연결 (탭, 검색, 즐겨찾기, 유틸, 설정, 알림)
 	- 실행 방법(실행기 콘솔에 한 줄):
 	  loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script-hub/main/script-hub.lua"))()
 ]]
 
-local HUB_VERSION = "1.0.0"
+local HUB_VERSION = "2.0.0"
 local RAYFIELD_URL = "https://sirius.menu/rayfield" -- Rayfield 공식 로더 (200 OK 확인됨)
 
 -- ===== [CORE 섹션] 단일 파일 상단에 붙이세요 =====
@@ -123,11 +124,465 @@ do
 		return false, entry.title .. " 실행 실패: " .. tostring(err)
 	end
 end
--- ===== [CORE 섹션 끝] 아래에 UI 섹션을 이어 붙이세요 =====
+-- ===== [CORE 섹션 끝] 아래에 UTIL + UI 섹션을 이어 붙이세요 =====
+
+-- ===== [UTIL 섹션] 클라이언트 유틸 엔진 =====
+-- 걷기 속도 · 점프력 · 무한 점프 · FPS 부스터를 켜고, Cleanup 으로 원래 값까지 되돌립니다.
+-- 모든 함수는 (성공 여부, 메시지) 를 돌려주고, 실행기 환경 차이는 pcall 로 막습니다.
+local HubUtil = {}
+
+do
+	local state = {
+		cleaning = false,
+		characterConn = nil,
+		walk = { target = nil, backups = {} },
+		jump = { target = nil, backups = {} },
+		infinite = { conn = nil },
+		fps = { records = {}, seen = {} },
+		cleanups = {},
+	}
+
+	local Players = nil
+	local UserInputService = nil
+
+	local function playersService()
+		if Players then
+			return Players
+		end
+		local ok, service = pcall(function()
+			return game:GetService("Players")
+		end)
+		if ok then
+			Players = service
+		end
+		return Players
+	end
+
+	local function inputService()
+		if UserInputService then
+			return UserInputService
+		end
+		local ok, service = pcall(function()
+			return game:GetService("UserInputService")
+		end)
+		if ok then
+			UserInputService = service
+		end
+		return UserInputService
+	end
+
+	-- LocalPlayer / Character / Humanoid 를 nil 체크해서 돌려줍니다. (player, humanoid, 이유)
+	local function currentCharacter()
+		local players = playersService()
+		local player = players and players.LocalPlayer
+		if not player then
+			return nil, nil, "LocalPlayer를 찾지 못했어요 (게임에 들어간 뒤 다시 시도하세요)"
+		end
+
+		local character = player.Character
+		if not character then
+			return player, nil, "캐릭터가 아직 없어요 (리스폰을 기다린 뒤 다시 시도하세요)"
+		end
+
+		local humanoid = nil
+		pcall(function()
+			if character.FindFirstChildOfClass then
+				humanoid = character:FindFirstChildOfClass("Humanoid")
+			end
+		end)
+		if not humanoid then
+			pcall(function()
+				humanoid = character.Humanoid
+			end)
+		end
+		if not humanoid then
+			return player, nil, "Humanoid를 찾지 못했어요"
+		end
+
+		return player, humanoid
+	end
+
+	-- ---------- 걷기 속도 ----------
+	local function applyWalk(humanoid, speed)
+		if not humanoid then
+			return false, "Humanoid가 없어요"
+		end
+		if state.walk.backups[humanoid] == nil then
+			local okRead, original = pcall(function()
+				return humanoid.WalkSpeed
+			end)
+			state.walk.backups[humanoid] = okRead and original or 16
+		end
+		local ok = pcall(function()
+			humanoid.WalkSpeed = speed
+		end)
+		if not ok then
+			return false, "WalkSpeed를 바꾸지 못했어요"
+		end
+		return true, ("걷기 속도 %.0f"):format(speed)
+	end
+
+	-- ---------- 점프력 ----------
+	local function applyJump(humanoid, power)
+		if not humanoid then
+			return false, "Humanoid가 없어요"
+		end
+		local record = state.jump.backups[humanoid]
+		if not record then
+			local originalPower = nil
+			local okPower = pcall(function()
+				originalPower = humanoid.JumpPower
+			end)
+			local originalUse = nil
+			local okUse = pcall(function()
+				originalUse = humanoid.UseJumpPower
+			end)
+			record = {
+				power = okPower and originalPower or nil,
+				useJumpPower = originalUse, -- false 도 그대로 보관 (false or nil 로 사라지지 않게)
+				hasUseJumpPower = okUse and originalUse ~= nil,
+			}
+			state.jump.backups[humanoid] = record
+		end
+
+		-- UseJumpPower 를 지원하는 환경에서만 점프력 모드로 바꿉니다.
+		if record.hasUseJumpPower then
+			pcall(function()
+				humanoid.UseJumpPower = true
+			end)
+		end
+		local ok = pcall(function()
+			humanoid.JumpPower = power
+		end)
+		if not ok then
+			return false, "JumpPower를 바꾸지 못했어요"
+		end
+		return true, ("점프력 %.0f"):format(power)
+	end
+
+	-- ---------- 리스폰 대응 (CharacterAdded) ----------
+	local function onCharacterAdded(character)
+		if not character or state.cleaning then
+			return
+		end
+		pcall(function()
+			local humanoid = nil
+			if character.WaitForChild then
+				humanoid = character:WaitForChild("Humanoid", 5)
+			end
+			if not humanoid and character.FindFirstChildOfClass then
+				humanoid = character:FindFirstChildOfClass("Humanoid")
+			end
+			if not humanoid then
+				return
+			end
+			if state.walk.target then
+				applyWalk(humanoid, state.walk.target)
+			end
+			if state.jump.target then
+				applyJump(humanoid, state.jump.target)
+			end
+		end)
+	end
+
+	local function ensureCharacterHook()
+		if state.characterConn then
+			return true
+		end
+		local players = playersService()
+		local player = players and players.LocalPlayer
+		if not player or not player.CharacterAdded then
+			return false
+		end
+		local ok, conn = pcall(function()
+			return player.CharacterAdded:Connect(onCharacterAdded)
+		end)
+		if ok and conn then
+			state.characterConn = conn
+			return true
+		end
+		return false
+	end
+
+	-- ---------- 무한 점프 ----------
+	local function disconnectInfinite()
+		local conn = state.infinite.conn
+		state.infinite.conn = nil
+		if conn then
+			pcall(function()
+				conn:Disconnect()
+			end)
+			return true
+		end
+		return false
+	end
+
+	-- ---------- FPS 부스터 ----------
+	local function workspaceObject()
+		if workspace then
+			return workspace
+		end
+		local ok, service = pcall(function()
+			return game:GetService("Workspace")
+		end)
+		if ok then
+			return service
+		end
+		return nil
+	end
+
+	local function isBasePart(item)
+		if not item then
+			return false
+		end
+		local ok, result = pcall(function()
+			return item:IsA("BasePart")
+		end)
+		if ok then
+			return result == true
+		end
+		local okMaterial, material = pcall(function()
+			return item.Material
+		end)
+		return okMaterial and material ~= nil
+	end
+
+	-- ---------- 복구 함수들 ----------
+	local function restoreWalk()
+		local restored = 0
+		for humanoid, original in pairs(state.walk.backups) do
+			local ok = pcall(function()
+				humanoid.WalkSpeed = original
+			end)
+			if ok then
+				restored = restored + 1
+			end
+		end
+		state.walk.backups = {}
+		state.walk.target = nil
+		return ("걷기 속도 원복 %d개"):format(restored)
+	end
+
+	local function restoreJump()
+		local restored = 0
+		for humanoid, record in pairs(state.jump.backups) do
+			local ok = pcall(function()
+				if record.hasUseJumpPower then
+					humanoid.UseJumpPower = record.useJumpPower
+				end
+				if record.power ~= nil then
+					humanoid.JumpPower = record.power
+				end
+			end)
+			if ok then
+				restored = restored + 1
+			end
+		end
+		state.jump.backups = {}
+		state.jump.target = nil
+		return ("점프력 원복 %d개"):format(restored)
+	end
+
+	local function restoreFps()
+		local restored = 0
+		for _, record in ipairs(state.fps.records) do
+			local ok = pcall(function()
+				record.part.Material = record.material
+			end)
+			if ok then
+				restored = restored + 1
+			end
+		end
+		state.fps.records = {}
+		state.fps.seen = {}
+		return ("FPS 재질 원복 %d개"):format(restored)
+	end
+
+	-- 복구 함수 등록 (역순 실행이므로 UI 정리 → 리스폰 연결 → FPS → 무한 점프 → 점프 → 걷기 순)
+	function HubUtil.OnCleanup(fn)
+		if type(fn) == "function" then
+			table.insert(state.cleanups, fn)
+		end
+	end
+
+	HubUtil.OnCleanup(function()
+		return restoreWalk()
+	end)
+	HubUtil.OnCleanup(function()
+		return restoreJump()
+	end)
+	HubUtil.OnCleanup(function()
+		if disconnectInfinite() then
+			return "무한 점프 연결 해제"
+		end
+		return "무한 점프 이미 꺼짐"
+	end)
+	HubUtil.OnCleanup(function()
+		return restoreFps()
+	end)
+	HubUtil.OnCleanup(function()
+		if state.characterConn then
+			pcall(function()
+				state.characterConn:Disconnect()
+			end)
+			state.characterConn = nil
+			return "리스폰 연결 해제"
+		end
+		return "리스폰 연결 없음"
+	end)
+
+	-- ---------- 공개 API ----------
+	function HubUtil.IsCleaning()
+		return state.cleaning
+	end
+
+	function HubUtil.SetWalkSpeed(value)
+		local speed = tonumber(value)
+		if not speed then
+			return false, "속도 값이 숫자가 아니에요"
+		end
+		if state.cleaning then
+			return false, "원상복구 중에는 바꿀 수 없어요"
+		end
+		local _, humanoid, reason = currentCharacter()
+		if not humanoid then
+			return false, reason
+		end
+		local ok, message = applyWalk(humanoid, speed)
+		if not ok then
+			return false, message
+		end
+		state.walk.target = speed
+		ensureCharacterHook()
+		return true, message
+	end
+
+	function HubUtil.SetJumpPower(value)
+		local power = tonumber(value)
+		if not power then
+			return false, "점프력 값이 숫자가 아니에요"
+		end
+		if state.cleaning then
+			return false, "원상복구 중에는 바꿀 수 없어요"
+		end
+		local _, humanoid, reason = currentCharacter()
+		if not humanoid then
+			return false, reason
+		end
+		local ok, message = applyJump(humanoid, power)
+		if not ok then
+			return false, message
+		end
+		state.jump.target = power
+		ensureCharacterHook()
+		return true, message
+	end
+
+	function HubUtil.SetInfiniteJump(enabled)
+		enabled = (enabled == true)
+		if not enabled then
+			if disconnectInfinite() then
+				return true, "무한 점프를 껐어요"
+			end
+			return true, "무한 점프는 이미 꺼져 있었어요"
+		end
+
+		if state.infinite.conn then
+			return true, "무한 점프는 이미 켜져 있어요"
+		end
+		if state.cleaning then
+			return false, "원상복구 중에는 켤 수 없어요"
+		end
+
+		local input = inputService()
+		if not input or not input.JumpRequest then
+			return false, "이 실행기에서는 UserInputService.JumpRequest를 쓸 수 없어요"
+		end
+
+		local ok, conn = pcall(function()
+			return input.JumpRequest:Connect(function()
+				if state.cleaning then
+					return
+				end
+				local _, humanoid = currentCharacter()
+				if not humanoid then
+					return
+				end
+				pcall(function()
+					humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+				end)
+			end)
+		end)
+		if not ok or not conn then
+			return false, "무한 점프 연결에 실패했어요: " .. tostring(conn)
+		end
+
+		state.infinite.conn = conn
+		return true, "무한 점프를 켰어요 (점프 버튼을 누를 때마다 한 번 더 점프)"
+	end
+
+	function HubUtil.FpsBoost()
+		local okCall, result = pcall(function()
+			local ws = workspaceObject()
+			if not ws or type(ws.GetDescendants) ~= "function" then
+				error("workspace 를 찾지 못했어요", 0)
+			end
+
+			local descendants = ws:GetDescendants()
+			local changed = 0
+			for _, item in ipairs(descendants) do
+				if isBasePart(item) then
+					-- 처음 본 파트만 원래 재질을 백업 (두 번 눌러도 원본이 덮어씌워지지 않음)
+					if state.fps.seen[item] == nil then
+						local okMaterial, original = pcall(function()
+							return item.Material
+						end)
+						if okMaterial then
+							state.fps.seen[item] = true
+							state.fps.records[#state.fps.records + 1] = { part = item, material = original }
+						end
+					end
+					local okSet = pcall(function()
+						item.Material = Enum.Material.SmoothPlastic
+					end)
+					if okSet then
+						changed = changed + 1
+					end
+				end
+			end
+			return changed
+		end)
+		if not okCall then
+			return false, "FPS 부스터 실패: " .. tostring(result)
+		end
+		return true, ("FPS 부스터 적용: 파트 %d개를 SmoothPlastic 으로 바꿨어요"):format(result)
+	end
+
+	-- 등록된 복구 함수를 역순으로 pcall 실행. 하나가 실패해도 나머지는 계속 진행합니다.
+	function HubUtil.Cleanup()
+		if state.cleaning then
+			return false, { "이미 원상복구 중이에요" }
+		end
+		state.cleaning = true
+		local steps = {}
+		for index = #state.cleanups, 1, -1 do
+			local ok, message = pcall(state.cleanups[index])
+			if ok then
+				steps[#steps + 1] = tostring(message)
+			else
+				steps[#steps + 1] = "실패: " .. tostring(message)
+			end
+		end
+		state.cleaning = false
+		return true, steps
+	end
+end
+-- ===== [UTIL 섹션 끝] =====
 
 -- ===== [UI 섹션] Rayfield 연결 =====
 local ALL_CATEGORY = "전체"
 local FAV_CATEGORY = "즐겨찾기"
+local FAV_FILE = "seoyul_hub_favs.json"
 
 -- "[3] FPS 한 번 측정 · 공통" 형태의 라벨을 만들고, 라벨에서 id를 다시 읽습니다.
 local function makeLabel(entry)
@@ -175,6 +630,11 @@ end
 
 local function buildUI(Rayfield)
 	-- ---------- 공통 도우미 ----------
+	local hubSettings = {
+		notifyResults = true, -- 실행 성공/검색 결과 알림
+		saveFavorites = true, -- writefile/readfile 지원 실행기에서 즐겨찾기 저장
+	}
+
 	local function notify(title, content, duration)
 		pcall(function()
 			Rayfield:Notify({
@@ -183,6 +643,14 @@ local function buildUI(Rayfield)
 				Duration = duration or 5,
 			})
 		end)
+	end
+
+	-- 실행 성공·검색 결과처럼 잦은 알림만 설정으로 끕니다. 실패/오류 알림은 항상 표시.
+	local function notifyResult(title, content, duration)
+		if not hubSettings.notifyResults then
+			return
+		end
+		notify(title, content, duration)
 	end
 
 	local function allEntries()
@@ -202,6 +670,13 @@ local function buildUI(Rayfield)
 		return #HubCore.GetScripts(FAV_CATEGORY, "")
 	end
 
+	local function cleanupSummary(steps)
+		if type(steps) ~= "table" then
+			return tostring(steps)
+		end
+		return table.concat(steps, " · ")
+	end
+
 	-- ---------- 창 생성 ----------
 	local Window = Rayfield:CreateWindow({
 		Name = "서율 컴퍼니 스크립트 허브",
@@ -219,7 +694,7 @@ local function buildUI(Rayfield)
 	local function runById(id)
 		local ok, message = HubCore.RunScript(id)
 		if ok then
-			notify("실행 완료", message, 4)
+			notifyResult("실행 완료", message, 4)
 		else
 			notify("실행 실패", message, 8)
 		end
@@ -262,6 +737,90 @@ local function buildUI(Rayfield)
 		return #labels
 	end
 
+	-- ---------- 즐겨찾기 파일 저장 (writefile/readfile 은 지원 실행기에서만) ----------
+	local function parseFavoriteIds(content)
+		local ids = {}
+		if type(content) ~= "string" then
+			return ids
+		end
+		local arrayText = string.match(content, "%[(.-)%]")
+		if not arrayText then
+			return ids
+		end
+		for digits in string.gmatch(arrayText, "%d+") do
+			local id = tonumber(digits)
+			if id then
+				ids[#ids + 1] = id
+			end
+		end
+		return ids
+	end
+
+	local function applyFavoriteIds(ids)
+		local wanted = {}
+		for _, id in ipairs(ids) do
+			wanted[id] = true
+		end
+		for _, entry in ipairs(allEntries()) do
+			local want = wanted[entry.id] == true
+			if entry.isFavorite ~= want then
+				HubCore.ToggleFavorite(entry.id)
+			end
+		end
+	end
+
+	local function saveFavorites(quiet)
+		if not hubSettings.saveFavorites then
+			return false, "즐겨찾기 파일 저장이 꺼져 있어요"
+		end
+		if type(writefile) ~= "function" then
+			return false, "이 실행기는 writefile 을 지원하지 않아요 (즐겨찾기는 이번 세션에만 유지)"
+		end
+
+		local parts = {}
+		for _, entry in ipairs(HubCore.GetScripts(FAV_CATEGORY, "")) do
+			parts[#parts + 1] = tostring(entry.id)
+		end
+		local content = ('{"version":2,"favorites":[%s]}'):format(table.concat(parts, ","))
+
+		local ok, err = pcall(writefile, FAV_FILE, content)
+		if not ok then
+			return false, "즐겨찾기 저장 실패: " .. tostring(err)
+		end
+		if not quiet then
+			notify("즐겨찾기 저장", ("%d개를 %s 에 저장했어요"):format(#parts, FAV_FILE), 5)
+		end
+		return true, ("%d개 저장"):format(#parts)
+	end
+
+	local function loadFavorites(quiet)
+		if not hubSettings.saveFavorites then
+			return false, "즐겨찾기 파일 저장이 꺼져 있어요"
+		end
+		if type(readfile) ~= "function" then
+			return false, "이 실행기는 readfile 을 지원하지 않아요 (즐겨찾기는 이번 세션에만 유지)"
+		end
+		if type(isfile) == "function" then
+			local okCheck, exists = pcall(isfile, FAV_FILE)
+			if okCheck and not exists then
+				return false, "저장된 즐겨찾기 파일이 아직 없어요"
+			end
+		end
+
+		local ok, content = pcall(readfile, FAV_FILE)
+		if not ok or type(content) ~= "string" or content == "" then
+			return false, "즐겨찾기 파일을 읽지 못했어요"
+		end
+
+		local ids = parseFavoriteIds(content)
+		applyFavoriteIds(ids)
+		refreshFavorites()
+		if not quiet then
+			notify("즐겨찾기 불러오기", ("%d개를 불러왔어요"):format(favoriteCount()), 5)
+		end
+		return true, ("%d개 불러옴"):format(favoriteCount())
+	end
+
 	local function setFavorite(id, value)
 		local entry = findEntry(id)
 		if not entry then
@@ -278,6 +837,9 @@ local function buildUI(Rayfield)
 		local title = entry.title
 		local nowFavorite = entry.isFavorite
 		refreshFavorites()
+		pcall(function()
+			saveFavorites(true)
+		end)
 		if nowFavorite then
 			notify("즐겨찾기 추가", ("%s · 즐겨찾기 %d개"):format(title, favoriteCount()), 4)
 		else
@@ -326,9 +888,9 @@ local function buildUI(Rayfield)
 
 		if announce then
 			if #labels == 0 then
-				notify("검색 결과 없음", ("'%s'에 해당하는 스크립트가 없습니다"):format(searchQuery), 5)
+				notifyResult("검색 결과 없음", ("'%s'에 해당하는 스크립트가 없습니다"):format(searchQuery), 5)
 			else
-				notify("검색 결과", ("%d개를 찾았습니다. 목록에서 골라 실행하세요"):format(#labels), 4)
+				notifyResult("검색 결과", ("%d개를 찾았습니다. 목록에서 골라 실행하세요"):format(#labels), 4)
 			end
 		end
 
@@ -402,7 +964,7 @@ local function buildUI(Rayfield)
 		if category ~= FAV_CATEGORY then
 			local entries = HubCore.GetScripts(category, "")
 			local tab = Window:CreateTab(category)
-			tab:CreateSection(("%s 스크립트 (%d개)"):format(category, #entries))
+			tab:CreateSection((("%s 스크립트 (%d개)"):format(category, #entries)))
 
 			if #entries == 0 then
 				tab:CreateSection("등록된 스크립트가 없습니다")
@@ -473,7 +1035,201 @@ local function buildUI(Rayfield)
 		})
 	end
 
+	-- 저장 파일이 있으면 시작할 때 즐겨찾기를 복원합니다. (미지원 실행기는 조용히 넘어감)
+	pcall(function()
+		loadFavorites(true)
+	end)
+
 	refreshFavorites()
+
+	-- ---------- 4) 유틸 탭 ----------
+	local UtilTab = Window:CreateTab("유틸")
+	UtilTab:CreateSection("캐릭터 이동")
+
+	local walkSlider = UtilTab:CreateSlider({
+		Name = "걷기 속도 (WalkSpeed)",
+		Range = { 16, 150 },
+		Increment = 1,
+		Suffix = "",
+		CurrentValue = 16,
+		Callback = function(value)
+			if HubUtil.IsCleaning() then
+				return
+			end
+			local ok, message = HubUtil.SetWalkSpeed(value)
+			if not ok then
+				notify("걷기 속도", message, 6)
+			end
+		end,
+	})
+
+	local jumpSlider = UtilTab:CreateSlider({
+		Name = "점프력 (JumpPower)",
+		Range = { 50, 250 },
+		Increment = 1,
+		Suffix = "",
+		CurrentValue = 50,
+		Callback = function(value)
+			if HubUtil.IsCleaning() then
+				return
+			end
+			local ok, message = HubUtil.SetJumpPower(value)
+			if not ok then
+				notify("점프력", message, 6)
+			end
+		end,
+	})
+
+	local infiniteToggle = UtilTab:CreateToggle({
+		Name = "무한 점프",
+		CurrentValue = false,
+		Callback = function(value)
+			if HubUtil.IsCleaning() then
+				return
+			end
+			local ok, message = HubUtil.SetInfiniteJump(value == true)
+			if ok then
+				notify("무한 점프", message, 4)
+			else
+				notify("무한 점프 실패", message, 6)
+			end
+		end,
+	})
+
+	UtilTab:CreateSection("그래픽")
+	UtilTab:CreateButton({
+		Name = "⚡ FPS 부스터 (파트 재질 SmoothPlastic)",
+		Callback = function()
+			local ok, message = HubUtil.FpsBoost()
+			if ok then
+				notify("FPS 부스터", message, 5)
+			else
+				notify("FPS 부스터 실패", message, 6)
+			end
+		end,
+	})
+
+	UtilTab:CreateSection("원상복구")
+	UtilTab:CreateButton({
+		Name = "♻ 전체 원상복구 (Cleanup)",
+		Callback = function()
+			local ok, steps = HubUtil.Cleanup()
+			if ok then
+				notify("원상복구 완료", cleanupSummary(steps), 7)
+			else
+				notify("원상복구 실패", cleanupSummary(steps), 7)
+			end
+		end,
+	})
+
+	-- Cleanup 때 유틸 UI 도 기본값으로 돌립니다. (등록 순서상 가장 먼저 실행됨)
+	HubUtil.OnCleanup(function()
+		pcall(function()
+			walkSlider:Set(16)
+		end)
+		pcall(function()
+			jumpSlider:Set(50)
+		end)
+		pcall(function()
+			infiniteToggle:Set(false)
+		end)
+		return "유틸 UI 기본값 복원"
+	end)
+
+	-- ---------- 5) 설정 탭 ----------
+	local SettingsTab = Window:CreateTab("설정")
+
+	SettingsTab:CreateSection("알림")
+	SettingsTab:CreateToggle({
+		Name = "실행 결과 알림",
+		CurrentValue = true,
+		Callback = function(value)
+			hubSettings.notifyResults = (value == true)
+			if hubSettings.notifyResults then
+				notify("알림 설정", "실행·검색 결과 알림을 켰어요", 4)
+			else
+				notify("알림 설정", "실행·검색 결과 알림을 껐어요 (실패 알림은 계속 표시)", 5)
+			end
+		end,
+	})
+
+	SettingsTab:CreateSection("즐겨찾기 파일 저장 (지원 실행기만)")
+	SettingsTab:CreateToggle({
+		Name = "즐겨찾기 파일 저장",
+		CurrentValue = true,
+		Callback = function(value)
+			hubSettings.saveFavorites = (value == true)
+			if hubSettings.saveFavorites then
+				pcall(function()
+					loadFavorites(true)
+				end)
+				pcall(function()
+					saveFavorites(true)
+				end)
+				notify("즐겨찾기 저장", "파일 저장을 켰어요 (지원 실행기에서만 동작)", 5)
+			else
+				notify("즐겨찾기 저장", "파일 저장을 껐어요 · 즐겨찾기는 이번 세션에만 유지됩니다", 5)
+			end
+		end,
+	})
+
+	SettingsTab:CreateButton({
+		Name = "지금 즐겨찾기 저장",
+		Callback = function()
+			local ok, message = saveFavorites(false)
+			if not ok then
+				notify("즐겨찾기 저장", message, 6)
+			end
+		end,
+	})
+
+	SettingsTab:CreateButton({
+		Name = "저장된 즐겨찾기 불러오기",
+		Callback = function()
+			local ok, message = loadFavorites(false)
+			if not ok then
+				notify("즐겨찾기 불러오기", message, 6)
+			end
+		end,
+	})
+
+	SettingsTab:CreateButton({
+		Name = "파일 저장 지원 확인",
+		Callback = function()
+			notify(
+				"파일 저장 지원 확인",
+				("writefile: %s · readfile: %s · isfile: %s"):format(
+					type(writefile) == "function" and "지원" or "없음",
+					type(readfile) == "function" and "지원" or "없음",
+					type(isfile) == "function" and "지원" or "없음"
+				),
+				7
+			)
+		end,
+	})
+
+	SettingsTab:CreateSection("허브 종료 (원상복구 포함)")
+	SettingsTab:CreateButton({
+		Name = "UI 닫기 안내 (Cleanup 자동)",
+		Callback = function()
+			notify(
+				"허브 종료 안내",
+				"아래 '허브 닫기'를 누르면 걷기 속도·점프력·무한 점프·FPS 재질이 모두 원래대로 돌아간 뒤 창이 닫힙니다",
+				7
+			)
+		end,
+	})
+
+	SettingsTab:CreateButton({
+		Name = "🚪 허브 닫기 (원상복구 후 종료)",
+		Callback = function()
+			local ok, steps = HubUtil.Cleanup()
+			notify(ok and "원상복구 완료" or "원상복구 실패", cleanupSummary(steps), 6)
+			pcall(function()
+				Rayfield:Destroy()
+			end)
+		end,
+	})
 
 	-- ---------- 시작 알림 ----------
 	notify(
