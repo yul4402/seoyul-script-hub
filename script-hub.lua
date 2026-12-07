@@ -1,14 +1,15 @@
 --[[
-	서율 컴퍼니 스크립트 허브 / Seoyul Company Script Hub (v2)
+	서율 컴퍼니 스크립트 허브 / Seoyul Company Script Hub (v2.1.0)
 	- 100% 클라이언트 실행기 전용: 서버 명령, RemoteEvent를 쓰지 않습니다.
 	- 위쪽 [CORE 섹션] = 스크립트 데이터 + 안전 실행 엔진 (loadstring + pcall)
 	- 가운데 [UTIL 섹션] = 클라이언트 유틸 엔진 (걷기 속도·점프력·무한 점프·FPS 부스터·Cleanup)
-	- 아래쪽 [UI 섹션] = Rayfield UI 연결 (탭, 검색, 즐겨찾기, 유틸, 설정, 알림)
+	- 그 아래 [HubGame 섹션] = 게임 감지(PlaceId/UniverseId) + 스코프 필터 + 상태 4분기
+	- 아래쪽 [UI 섹션] = Rayfield UI 연결 (홈 상태 표시, 탭, 검색, 즐겨찾기, 유틸, 설정, 알림)
 	- 실행 방법(실행기 콘솔에 한 줄):
 	  loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script-hub/main/script-hub.lua"))()
 ]]
 
-local HUB_VERSION = "2.0.0"
+local HUB_VERSION = "2.1.0"
 local RAYFIELD_URL = "https://sirius.menu/rayfield" -- Rayfield 공식 로더 (200 OK 확인됨)
 
 -- ===== [CORE 섹션] 단일 파일 상단에 붙이세요 =====
@@ -579,6 +580,335 @@ do
 end
 -- ===== [UTIL 섹션 끝] =====
 
+-- ============================================================
+-- [HubGame 섹션] 게임 감지 + 스코프 필터  (v2.1.0 / 1단계)
+-- 100% 클라이언트 전용. 서버 명령·RemoteEvent 없음.
+-- 기존 HubCore 위/아래 어디에 붙여도 되고, HubCore 뒤에 붙이면 됩니다.
+-- ============================================================
+
+-- ===== [1] 게임 감지 =====
+local HubGame = {}
+
+do
+	-- 킹피스 (King Legacy)
+	local KING_LEGACY = {
+		gameKey     = "kinglegacy",
+		displayName = "킹피스 (King Legacy)",
+		universeId  = 1451439645,
+		-- 1단계: 킹피스 전용 스크립트 아직 0개 → supported_preparing 이 정상 표시된다
+		scriptCount = 0,
+		placeIds    = {
+			[4520749081]  = true, -- 본편
+			[5931540094]  = true, -- Golden Arena
+			[6381829480]  = true, -- Second Sea
+			[15759515082] = true, -- Third Sea
+		},
+	}
+
+	-- 지원 게임 목록 (여기에 한 줄씩 추가)
+	local SUPPORTED = { KING_LEGACY }
+
+	local cache = nil -- GetCurrent() 결과 캐시
+
+	local function toNumber(v)
+		if type(v) == "number" then
+			return v
+		end
+		local n = tonumber(v)
+		return n
+	end
+
+	-- 한 게임 정의에 대해 (placeId, gameId) 가 맞는지
+	local function match(def, placeId, gameId)
+		if gameId and gameId ~= 0 and gameId == def.universeId then
+			return true
+		end
+		if placeId and def.placeIds[placeId] then
+			return true
+		end
+		return false
+	end
+
+	-- 순수 함수: 같은 입력이면 항상 같은 결과 (부작용 없음)
+	function HubGame.Detect(placeId, gameId)
+		placeId = toNumber(placeId)
+		gameId  = toNumber(gameId)
+
+		-- 1) 알려진 게임인지
+		for _, def in ipairs(SUPPORTED) do
+			if match(def, placeId, gameId) then
+				return {
+					state       = "supported",
+					placeId     = placeId,
+					gameId      = gameId,
+					gameKey     = def.gameKey,
+					displayName = def.displayName,
+					hasScripts  = (def.scriptCount or 0) > 0,
+					reason      = "matched",
+				}
+			end
+		end
+
+		-- 2) 감지 자체가 불가능한 경우 (gameId 0/nil + placeId 없음)
+		if (not placeId or placeId == 0) and (not gameId or gameId == 0) then
+			return {
+				state       = "unknown",
+				placeId     = placeId,
+				gameId      = gameId,
+				gameKey     = nil,
+				displayName = "알 수 없는 게임",
+				hasScripts  = false,
+				reason      = "no_ids",
+			}
+		end
+
+		-- 3) 게임은 알지만 지원 목록에 없음
+		return {
+			state       = "unsupported",
+			placeId     = placeId,
+			gameId      = gameId,
+			gameKey     = nil,
+			displayName = "지원하지 않는 게임",
+			hasScripts  = false,
+			reason      = "not_supported",
+		}
+	end
+
+	-- 지금 게임 상태를 읽는다. 첫 호출에만 실제 값을 읽고 그 뒤로는 캐시.
+	-- force=true 면 캐시를 버리고 다시 읽는다.
+	function HubGame.GetCurrent(force)
+		if cache and not force then
+			return cache
+		end
+
+		local placeId, gameId
+
+		local ok = pcall(function()
+			local Players = game:GetService("Players")
+			local lp = Players.LocalPlayer
+			-- gameId: 대개 game.GameId (UniverseId)
+			local g = game
+			if g and g.GameId ~= nil then
+				gameId = g.GameId
+			end
+			-- placeId: PlaceId 가 있으면 그대로, 없으면 현재 서버에서 조회
+			if g and g.PlaceId ~= nil and g.PlaceId ~= 0 then
+				placeId = g.PlaceId
+			elseif lp then
+				local placeOk, placeValue = pcall(function()
+					return game:GetService("AssetService"):GetGamePlaceInfoAsync()
+				end)
+				if placeOk and type(placeValue) == "table" and placeValue.PlaceId then
+					placeId = placeValue.PlaceId
+				end
+			end
+		end)
+
+		if not ok then
+			cache = {
+				state       = "unknown",
+				placeId     = nil,
+				gameId      = nil,
+				gameKey     = nil,
+				displayName = "알 수 없는 게임",
+				hasScripts  = false,
+				reason      = "detect_error",
+			}
+			return cache
+		end
+
+		cache = HubGame.Detect(placeId, gameId)
+		return cache
+	end
+
+	-- 캐시 비우기 (게임 이동 후 다시 감지할 때)
+	function HubGame.ClearCache()
+		cache = nil
+	end
+
+	-- 지원 게임 목록 (읽기 전용 사본)
+	function HubGame.GetSupportedGames()
+		local out = {}
+		for _, def in ipairs(SUPPORTED) do
+			table.insert(out, {
+				gameKey     = def.gameKey,
+				displayName = def.displayName,
+				universeId  = def.universeId,
+			})
+		end
+		return out
+	end
+end
+
+-- ===== [2] HubCore 스코프 필터 연동 =====
+-- HubCore 가 이미 있는 상태에서 gameKey 스코프를 덧입힌다.
+-- 원본 HubCore 코드는 건드리지 않고, 감싸서 동작만 바꾼다.
+do
+	local ALL_TAB = "전체"
+	local FAV_TAB = "즐겨찾기"
+
+	local currentScope = nil -- nil = 전체(모든 게임), "common", "kinglegacy" 등
+
+	-- 게임 이름(탭 라벨)을 gameKey 로 바꾼다. 기존 데이터의 game 필드는 한글 이름일 수 있다.
+	local GAME_ALIASES = {
+		["전체"] = "all",
+		["공통"] = "common",
+		["킹피스"] = "kinglegacy",
+		["킹피스 (King Legacy)"] = "kinglegacy",
+		["King Legacy"] = "kinglegacy",
+		["Simulator"] = "simulator",
+		["Obby"] = "obby",
+	}
+
+	local function normalizeGameKey(name)
+		if not name then
+			return nil
+		end
+		return GAME_ALIASES[name] or name
+	end
+
+	-- 지금 스코프의 gameKey (없으면 nil)
+	function HubGame.GetGameScope()
+		return currentScope
+	end
+
+	-- 스코프 지정. nil 또는 "전체" 면 전체.
+	function HubGame.SetGameScope(gameKey)
+		if gameKey == nil or gameKey == ALL_TAB or gameKey == "" then
+			currentScope = nil
+			return currentScope
+		end
+		-- 탭 라벨("킹피스")이 들어와도 키("kinglegacy")로 정규화한다.
+		-- 정규화 없이 원문을 쓰면 그 게임의 자기 스크립트까지 필터에서 빠진다.
+		currentScope = normalizeGameKey(tostring(gameKey))
+		return currentScope
+	end
+
+	-- 현재 게임 기준 기본 스코프로 맞춘다.
+	function HubGame.ApplyDetectedScope()
+		local cur = HubGame.GetCurrent()
+		if cur.state == "supported" then
+			currentScope = cur.gameKey
+		else
+			currentScope = "common" -- 미지원/알 수 없음이면 공통만 (nil 이면 전체가 열려 버린다)
+		end
+		return currentScope
+	end
+
+	-- entry 의 game 이 지금 스코프에 들어가는지
+	local function inScope(entry, scope)
+		if scope == nil then
+			return true -- 전체
+		end
+		local key = normalizeGameKey(entry.game)
+		if key == scope then
+			return true
+		end
+		-- 공통은 항상 포함 (유틸 5종 100% 유지 원칙)
+		if key == "common" then
+			return true
+		end
+		return false
+	end
+
+	local baseGetScripts = HubCore.GetScripts
+	local baseGetCategories = HubCore.GetCategories
+
+	-- 스코프를 반영한 GetScripts. 원본 시그니처 (category, query) 유지.
+	function HubCore.GetScripts(category, query)
+		local list = baseGetScripts(category, query)
+		local scope = currentScope
+		if scope == nil then
+			return list
+		end
+		local filtered = {}
+		for _, entry in ipairs(list) do
+			if inScope(entry, scope) then
+				table.insert(filtered, entry)
+			end
+		end
+		return filtered
+	end
+
+	-- 스코프를 반영한 GetCategories. 스코프가 있으면 공통·즐겨찾기·전체 위주로.
+	function HubCore.GetCategories()
+		local base = baseGetCategories()
+		if currentScope == nil then
+			return base
+		end
+		local out = {}
+		for _, name in ipairs(base) do
+			local key = normalizeGameKey(name)
+			if key == ALL_TAB or key == FAV_TAB or key == "common" or key == currentScope then
+				table.insert(out, name)
+			end
+		end
+		-- 최소한 전체·즐겨찾기는 남긴다
+		local function has(n)
+			for _, v in ipairs(out) do
+				if v == n then
+					return true
+				end
+			end
+			return false
+		end
+		-- 공통 스코프에서는 '전체' 탭을 강제로 되살리지 않는다(되살리면 전체가 다시 열린다)
+		if currentScope ~= "common" and not has(ALL_TAB) then
+			table.insert(out, 1, ALL_TAB)
+		end
+		if not has(FAV_TAB) then
+			table.insert(out, 2, FAV_TAB)
+		end
+		return out
+	end
+end
+
+-- ===== [3] 상태 4분기 (UI 가 읽어 쓸 값) =====
+-- UI 는 이 함수 하나만 보고 화면을 나누면 된다.
+function HubGame.GetUiState()
+	local cur = HubGame.GetCurrent()
+
+	if cur.state == "supported" then
+		if cur.hasScripts then
+			return {
+				kind      = "supported_ready",
+				label     = "현재 게임: " .. cur.displayName,
+				badge     = "green",
+				showGameTab = true,
+				message   = nil,
+			}
+		end
+		return {
+			kind      = "supported_preparing",
+			label     = "현재 게임: " .. cur.displayName,
+			badge     = "yellow",
+			showGameTab = true,
+			message   = "이 게임 전용 스크립트는 준비 중이에요. 공통 유틸은 쓸 수 있어요.",
+		}
+	end
+
+	if cur.state == "unsupported" then
+		return {
+			kind      = "unsupported",
+			label     = "지원하지 않는 게임이에요",
+			badge     = "gray",
+			showGameTab = false,
+			message   = "전용 스크립트가 없어요. 공통 유틸만 제공돼요.",
+		}
+	end
+
+	return {
+		kind      = "unknown",
+		label     = "게임 정보를 확인할 수 없어요",
+		badge     = "gray",
+		showGameTab = false,
+		message   = "공통 유틸은 그대로 쓸 수 있어요.",
+	}
+end
+
+-- [통합 v2.1.0] 원본의 맨 끝 `return HubGame` 은 단일 파일 중간 삽입이므로 제거했습니다.
+-- (최상위 return 이 있으면 아래 buildUI 섹션이 실행되지 않습니다.)
+
 -- ===== [UI 섹션] Rayfield 연결 =====
 local ALL_CATEGORY = "전체"
 local FAV_CATEGORY = "즐겨찾기"
@@ -629,6 +959,12 @@ local function loadRayfield()
 end
 
 local function buildUI(Rayfield)
+	-- ---------- 게임 감지 + 스코프 (v2.1.0) ----------
+	-- 탭을 만들기 전에 감지 결과를 스코프에 적용해야 GetScripts/GetCategories 가 반영됩니다.
+	HubGame.ApplyDetectedScope()
+	local detected = HubGame.GetCurrent()
+	local uiState = HubGame.GetUiState()
+
 	-- ---------- 공통 도우미 ----------
 	local hubSettings = {
 		notifyResults = true, -- 실행 성공/검색 결과 알림
@@ -675,6 +1011,22 @@ local function buildUI(Rayfield)
 			return tostring(steps)
 		end
 		return table.concat(steps, " · ")
+	end
+
+	-- Rayfield 버전에 CreateParagraph 가 없어도 창이 죽지 않게 감쌉니다 (없으면 섹션 문구로 대체).
+	local function addParagraph(tab, title, content)
+		if type(tab.CreateParagraph) == "function" then
+			local ok = pcall(function()
+				tab:CreateParagraph({ Title = tostring(title), Content = tostring(content) })
+			end)
+			if ok then
+				return true
+			end
+		end
+		local okFallback = pcall(function()
+			tab:CreateSection(tostring(title) .. " · " .. tostring(content))
+		end)
+		return okFallback
 	end
 
 	-- ---------- 창 생성 ----------
@@ -856,8 +1208,32 @@ local function buildUI(Rayfield)
 		setFavorite(id, not entry.isFavorite)
 	end
 
-	-- ---------- 1) 홈 탭: 검색 ----------
+	-- ---------- 0) 현재 게임 상태 (4분기 공용) ----------
+	local BADGE_ICON = { green = "🟢", yellow = "🟡", gray = "⚪", red = "🔴" }
+
+	-- [지원 게임 보기] 읽기 전용 목록 (상태와 상관없이 항상 같은 내용)
+	local function showSupportedGames()
+		local lines = {}
+		for _, def in ipairs(HubGame.GetSupportedGames()) do
+			lines[#lines + 1] = ("%s · UniverseId %s"):format(def.displayName, tostring(def.universeId))
+		end
+		if #lines == 0 then
+			lines[1] = "아직 등록된 지원 게임이 없어요"
+		end
+		notify("지원 게임 목록", table.concat(lines, "\n"), 8)
+	end
+
+	-- ---------- 1) 홈 탭: 현재 게임 상태 + 검색 ----------
 	local HomeTab = Window:CreateTab("홈")
+	HomeTab:CreateSection((BADGE_ICON[uiState.badge] or "•") .. " " .. uiState.label)
+	if uiState.message then
+		addParagraph(HomeTab, "안내", uiState.message)
+	end
+	HomeTab:CreateButton({
+		Name = "🎮 지원 게임 보기",
+		Callback = showSupportedGames,
+	})
+
 	HomeTab:CreateSection("스크립트 검색")
 
 	local searchQuery = ""
@@ -960,8 +1336,11 @@ local function buildUI(Rayfield)
 	})
 
 	-- ---------- 2) 전체 + 게임별 탭 ----------
+	-- 탭 이름은 HubCore.GetCategories() 가 돌려주는 목록만 그립니다 (UI 에 게임 탭을 박아 두지 않음).
+	local createdCategoryTabs = {}
 	for _, category in ipairs(HubCore.GetCategories()) do
 		if category ~= FAV_CATEGORY then
+			createdCategoryTabs[category] = true
 			local entries = HubCore.GetScripts(category, "")
 			local tab = Window:CreateTab(category)
 			tab:CreateSection((("%s 스크립트 (%d개)"):format(category, #entries)))
@@ -990,6 +1369,18 @@ local function buildUI(Rayfield)
 				})
 			end
 		end
+	end
+
+	-- 지원 게임인데 전용 스크립트가 아직 없으면(준비 중) 게임 탭을 하나 열어 안내만 보여줍니다.
+	-- (지원 게임 이름은 하드코딩하지 않고 감지 결과에서 가져옵니다. '전체'는 이 상태에서 이미 열려 있어요.)
+	if uiState.kind == "supported_preparing" and detected.displayName and not createdCategoryTabs[detected.displayName] then
+		local GameTab = Window:CreateTab(detected.displayName)
+		GameTab:CreateSection(("%s 전용 스크립트 (준비 중)"):format(detected.displayName))
+		addParagraph(GameTab, "준비 중", uiState.message or "이 게임 전용 스크립트는 준비 중이에요.")
+		GameTab:CreateButton({
+			Name = "🎮 지원 게임 보기",
+			Callback = showSupportedGames,
+		})
 	end
 
 	-- ---------- 3) 즐겨찾기 탭 ----------
@@ -1231,11 +1622,22 @@ local function buildUI(Rayfield)
 		end,
 	})
 
-	-- ---------- 시작 알림 ----------
+	-- ---------- 시작 알림 (1회 · 감지 상태 한 줄 요약) ----------
+	local startupLine
+	if uiState.kind == "supported_ready" then
+		startupLine = detected.displayName .. " — 전용 스크립트 사용 가능"
+	elseif uiState.kind == "supported_preparing" then
+		startupLine = detected.displayName .. " — 전용 스크립트 준비 중 (공통 유틸 사용 가능)"
+	elseif uiState.kind == "unsupported" then
+		startupLine = "지원하지 않는 게임 — 공통 유틸만 활성화"
+	else
+		startupLine = "게임 정보를 확인할 수 없어요 — 공통 유틸만 활성화"
+	end
+
 	notify(
 		"서율 컴퍼니 스크립트 허브",
-		("v%s 준비 완료 · 탭에서 스크립트를 고르고 실행하세요"):format(HUB_VERSION),
-		6
+		("v%s · %s"):format(HUB_VERSION, startupLine),
+		7
 	)
 end
 
