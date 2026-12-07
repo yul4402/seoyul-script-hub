@@ -1,15 +1,17 @@
 --[[
-	서율 컴퍼니 스크립트 허브 / Seoyul Company Script Hub (v2.1.0)
+	서율 컴퍼니 스크립트 허브 / Seoyul Company Script Hub (v2.2.0)
 	- 100% 클라이언트 실행기 전용: 서버 명령, RemoteEvent를 쓰지 않습니다.
-	- 위쪽 [CORE 섹션] = 스크립트 데이터 + 안전 실행 엔진 (loadstring + pcall)
+	- 위쪽 [CORE 섹션] = 스크립트 데이터 + 안전 실행 엔진 (loadstring + pcall) + 게임 모듈용 RegisterScript
 	- 가운데 [UTIL 섹션] = 클라이언트 유틸 엔진 (걷기 속도·점프력·무한 점프·FPS 부스터·Cleanup)
-	- 그 아래 [HubGame 섹션] = 게임 감지(PlaceId/UniverseId) + 스코프 필터 + 상태 4분기
-	- 아래쪽 [UI 섹션] = Rayfield UI 연결 (홈 상태 표시, 탭, 검색, 즐겨찾기, 유틸, 설정, 알림)
+	- 그 아래 [HubGame 섹션] = 게임 감지(PlaceId/UniverseId) + 스코프 필터 + 상태 4분기 + RegisterScriptCount
+	- [HubLoader 섹션] = 게임 전용 모듈 자동 로드 (idle·disabled·unsupported·not_registered·failed·loaded)
+	- [KING LEGACY 섹션] = 킹피스 전용 기능 6종 (HubKing · 자동 실행 없이 등록만)
+	- 아래쪽 [UI 섹션] = Rayfield UI 연결 (홈 상태 표시, 자동 로드 토글·다시 시도, 탭, 검색, 즐겨찾기, 유틸, 설정, 알림)
 	- 실행 방법(실행기 콘솔에 한 줄):
 	  loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script-hub/main/script-hub.lua"))()
 ]]
 
-local HUB_VERSION = "2.1.0"
+local HUB_VERSION = "2.2.0"
 local RAYFIELD_URL = "https://sirius.menu/rayfield" -- Rayfield 공식 로더 (200 OK 확인됨)
 
 -- ===== [CORE 섹션] 단일 파일 상단에 붙이세요 =====
@@ -52,6 +54,15 @@ do
 			code = entry.code,
 			isFavorite = entry.isFavorite,
 		}
+	end
+
+	-- [2단계] 게임 전용 모듈이 스크립트를 등록할 때 쓸 다음 id.
+	-- 기존 샘플 중 가장 큰 id 다음부터 채워 id 가 겹치지 않게 합니다.
+	local nextId = 1
+	for _, entry in ipairs(scripts) do
+		if entry.id >= nextId then
+			nextId = entry.id + 1
+		end
 	end
 
 	-- UI 왼쪽 탭용: { "전체", "즐겨찾기", 게임별... }
@@ -99,6 +110,38 @@ do
 		end
 		entry.isFavorite = not entry.isFavorite
 		return true, entry.isFavorite
+	end
+
+	-- [2단계] 게임 전용 모듈이 자기 스크립트를 등록할 때 씁니다.
+	-- data = { title, game, code } → 등록된 id 반환 (실패 시 nil, 이유)
+	function HubCore.RegisterScript(data)
+		if type(data) ~= "table" or type(data.title) ~= "string" or type(data.code) ~= "string" then
+			return nil, "RegisterScript: title·code 가 필요합니다"
+		end
+		local entry = {
+			id = nextId,
+			title = data.title,
+			game = tostring(data.game or "공통"),
+			code = data.code,
+			isFavorite = false,
+		}
+		nextId = nextId + 1
+		table.insert(scripts, entry)
+		return entry.id
+	end
+
+	-- 등록된 전체 개수 (gameName 을 주면 그 게임 것만)
+	function HubCore.CountScripts(gameName)
+		if gameName == nil then
+			return #scripts
+		end
+		local n = 0
+		for _, entry in ipairs(scripts) do
+			if entry.game == gameName then
+				n = n + 1
+			end
+		end
+		return n
 	end
 
 	-- pcall + loadstring 안전 실행. 항상 (성공 여부, 메시지) 반환, 에러가 나도 허브는 안 죽어요.
@@ -581,7 +624,7 @@ end
 -- ===== [UTIL 섹션 끝] =====
 
 -- ============================================================
--- [HubGame 섹션] 게임 감지 + 스코프 필터  (v2.1.0 / 1단계)
+-- [HubGame 섹션] 게임 감지 + 스코프 필터  (v2.2.0 / 1·2단계)
 -- 100% 클라이언트 전용. 서버 명령·RemoteEvent 없음.
 -- 기존 HubCore 위/아래 어디에 붙여도 되고, HubCore 뒤에 붙이면 됩니다.
 -- ============================================================
@@ -595,7 +638,8 @@ do
 		gameKey     = "kinglegacy",
 		displayName = "킹피스 (King Legacy)",
 		universeId  = 1451439645,
-		-- 1단계: 킹피스 전용 스크립트 아직 0개 → supported_preparing 이 정상 표시된다
+		-- 2단계: 아래 [KING LEGACY 섹션] 의 HubKing.Register() 가 시작 시 6으로 올려 준다.
+		-- (등록 전 기본값 0 → supported_preparing, 등록 후 supported_ready)
 		scriptCount = 0,
 		placeIds    = {
 			[4520749081]  = true, -- 본편
@@ -724,6 +768,21 @@ do
 	-- 캐시 비우기 (게임 이동 후 다시 감지할 때)
 	function HubGame.ClearCache()
 		cache = nil
+	end
+
+	-- [2단계] 게임 전용 모듈이 실제 등록 개수를 알려 줄 때 씁니다.
+	-- gameKey 로 지원 게임 정의를 찾아 scriptCount 를 갱신하고 캐시를 비웁니다.
+	-- → GetUiState() 가 supported_preparing(🟡) 에서 supported_ready(🟢) 로 바뀝니다.
+	function HubGame.RegisterScriptCount(gameKey, count)
+		count = tonumber(count) or 0
+		for _, def in ipairs(SUPPORTED) do
+			if def.gameKey == gameKey then
+				def.scriptCount = count
+				cache = nil
+				return count
+			end
+		end
+		return 0
 	end
 
 	-- 지원 게임 목록 (읽기 전용 사본)
@@ -908,6 +967,396 @@ end
 
 -- [통합 v2.1.0] 원본의 맨 끝 `return HubGame` 은 단일 파일 중간 삽입이므로 제거했습니다.
 -- (최상위 return 이 있으면 아래 buildUI 섹션이 실행되지 않습니다.)
+
+-- ============================================================
+-- [HubLoader 섹션] 게임 전용 모듈 자동 로드 (v2.2.0 / 2단계)
+-- 감지된 게임에 등록된 모듈을 AutoLoad 설정이 켜져 있을 때만 1회 준비합니다.
+-- 100% 클라이언트 전용. 서버 명령·RemoteEvent 없음.
+-- 상태값: idle · disabled · unsupported · not_registered · failed · loaded
+-- ============================================================
+local HubLoader = {}
+
+do
+	local moduleLoaders = {}     -- gameKey → loader(gameInfo)
+	local loadedModules = {}     -- gameKey → true (성공했을 때만 기록)
+	local autoLoadEnabled = false -- 기본값 꺼짐 (#198/#210)
+	local status = {
+		state = "idle",
+		gameKey = nil,
+		message = "게임 모듈 로드 대기 중",
+	}
+
+	-- "King Legacy" · "킹피스" 같은 표기를 gameKey 로 맞춥니다.
+	local function normalizeKey(value)
+		local normalized = string.lower(string.gsub(tostring(value or ""), "%s+", "_"))
+		if normalized == "king_legacy" or normalized == "킹피스" or normalized == "킹_피스" or normalized == "킹피스_(king_legacy)" then
+			return "kinglegacy"
+		end
+		return normalized
+	end
+
+	local function setStatus(state, gameKey, message)
+		status.state = state
+		status.gameKey = gameKey
+		status.message = message
+		-- 첫 반환값은 "loaded 여부"입니다. 성공 판단에는 GetStatus().state 를 쓰세요. (#210 정정)
+		return state == "loaded", message, HubLoader.GetStatus()
+	end
+
+	-- 읽기 전용 상태 사본. UI 는 state 값만 보고 화면을 고릅니다.
+	function HubLoader.GetStatus()
+		local key = status.gameKey
+		return {
+			state = status.state,
+			gameKey = key,
+			message = status.message,
+			enabled = autoLoadEnabled,
+			loaded = (key ~= nil and loadedModules[key] == true) or false,
+		}
+	end
+
+	function HubLoader.IsEnabled()
+		return autoLoadEnabled
+	end
+
+	-- 이 gameKey 모듈이 이미 로드됐는지 (gameKey 생략 시 현재 상태 기준)
+	function HubLoader.IsLoaded(gameKey)
+		local key = normalizeKey(gameKey or status.gameKey)
+		return loadedModules[key] == true
+	end
+
+	-- gameKey 모듈 등록. module 은 함수 또는 Load(gameInfo) 를 가진 표입니다.
+	function HubLoader.Register(gameKey, module)
+		local key = normalizeKey(gameKey)
+		if key == "" then
+			return false, "게임 모듈 키가 비어 있어요"
+		end
+		local loader = nil
+		if type(module) == "function" then
+			loader = module
+		elseif type(module) == "table" and type(module.Load) == "function" then
+			loader = function(context)
+				return module.Load(context)
+			end
+		else
+			return false, "게임 모듈은 함수 또는 Load 함수를 가진 표여야 해요"
+		end
+		if moduleLoaders[key] then
+			return false, "이미 등록된 게임 모듈입니다: " .. key
+		end
+		moduleLoaders[key] = loader
+		return true, "게임 모듈 등록 완료: " .. key
+	end
+
+	-- gameInfo 가 nil 이면 HubGame.GetCurrent() 로 대체합니다. (currentGameStatus 미선언 버그 수정 · #210)
+	-- enabled 를 주면 AutoLoad 설정도 함께 바꿉니다.
+	function HubLoader.Load(gameInfo, enabled)
+		if enabled ~= nil then
+			autoLoadEnabled = enabled == true
+		end
+		if not autoLoadEnabled then
+			return setStatus("disabled", nil, "자동 로드 설정이 꺼져 있어 게임 모듈을 실행하지 않았어요")
+		end
+
+		if type(gameInfo) ~= "table" then
+			gameInfo = HubGame.GetCurrent()
+		end
+		if type(gameInfo) ~= "table" or gameInfo.state ~= "supported" or type(gameInfo.gameKey) ~= "string" then
+			return setStatus("unsupported", nil, "지원 게임이 감지되지 않아 게임 모듈을 실행하지 않았어요")
+		end
+
+		local key = normalizeKey(gameInfo.gameKey)
+		local loader = moduleLoaders[key]
+		if not loader then
+			return setStatus("not_registered", key, "감지된 게임에 등록된 모듈이 없어요: " .. key)
+		end
+		if loadedModules[key] then
+			return setStatus("loaded", key, "게임 모듈이 이미 로드되어 있어 다시 실행하지 않았어요")
+		end
+
+		local ok, moduleResult, detail = pcall(loader, gameInfo)
+		if not ok then
+			return setStatus("failed", key, "게임 모듈 로드 오류: " .. tostring(moduleResult))
+		end
+		if moduleResult == false then
+			return setStatus("failed", key, "게임 모듈 로드 실패: " .. tostring(detail or "모듈이 false 를 반환했어요"))
+		end
+
+		-- 성공했을 때만 기록합니다. 실패는 기록하지 않으므로 다시 시도할 수 있어요.
+		loadedModules[key] = true
+		-- 모듈이 (true, "메시지") 를 돌려주면 그 메시지를 상태 문구로 씁니다.
+		local message = nil
+		if type(moduleResult) == "string" then
+			message = moduleResult
+		elseif type(detail) == "string" and detail ~= "" then
+			message = detail
+		end
+		return setStatus("loaded", key, message or ("게임 모듈 로드 완료: " .. key))
+	end
+
+	-- AutoLoad 토글은 이 API 를 부릅니다. 켜면 지금 감지 결과로 즉시 로드합니다.
+	function HubLoader.SetEnabled(enabled)
+		autoLoadEnabled = enabled == true
+		if not autoLoadEnabled then
+			return setStatus("disabled", status.gameKey, "자동 로드 설정이 꺼져 있어요. 이미 로드된 모듈은 유지됩니다")
+		end
+		return HubLoader.Load(HubGame.GetCurrent(), true)
+	end
+
+	-- 실패(failed) 상태에서만 다시 시도합니다. 실패는 loadedModules 에 기록되지 않아 재실행됩니다.
+	function HubLoader.Retry()
+		if status.state ~= "failed" then
+			return false, "다시 시도할 실패 상태가 아니에요 (현재: " .. tostring(status.state) .. ")"
+		end
+		return HubLoader.Load(HubGame.GetCurrent(), true)
+	end
+end
+
+-- ============================================================
+-- [KING LEGACY 섹션] 킹피스(King Legacy) 1차 전용 기능 (2단계)
+-- 100% 클라이언트 전용. 서버 명령·RemoteEvent 없음.
+-- 등록한 스크립트 수가 HubGame 의 KING_LEGACY.scriptCount 로 그대로 연동됩니다.
+-- ============================================================
+local HubKing = {}
+
+do
+	local GAME_KEY   = "kinglegacy"
+	local GAME_LABEL = "킹피스 (King Legacy)"
+
+	-- 1차 기능 목록. code 는 실행할 때 loadstring 으로 돌아가는 독립 코드입니다.
+	local features = {
+		{
+			title = "킹피스 · 내 캐릭터 상태",
+			code = [==[
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local char = lp and lp.Character
+local hum = char and char:FindFirstChildOfClass("Humanoid")
+local root = char and char:FindFirstChild("HumanoidRootPart")
+if not hum or not root then
+	print("[킹피스] 캐릭터를 찾지 못했어요 (게임에 접속한 뒤 다시 실행하세요)")
+	return
+end
+local p = root.Position
+print(("[킹피스] 체력 %.0f/%.0f · 위치 %.0f, %.0f, %.0f"):format(hum.Health, hum.MaxHealth, p.X, p.Y, p.Z))
+]==],
+		},
+		{
+			title = "킹피스 · 서버 플레이어 목록",
+			code = [==[
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local myRoot = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+local rows = {}
+for _, plr in ipairs(Players:GetPlayers()) do
+	local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	local dist = "?"
+	if myRoot and root then
+		dist = ("%.0f m"):format((root.Position - myRoot.Position).Magnitude)
+	end
+	rows[#rows + 1] = ("%s%s · %s"):format(plr.Name, plr == lp and " (나)" or "", dist)
+end
+print(("[킹피스] 서버 인원 %d명"):format(#rows))
+print(table.concat(rows, "\n"))
+]==],
+		},
+		{
+			title = "킹피스 · 현재 좌표 저장",
+			code = [==[
+local env = (type(getgenv) == "function" and getgenv()) or _G
+local lp = game:GetService("Players").LocalPlayer
+local root = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+if not root then
+	print("[킹피스] 캐릭터를 찾지 못했어요")
+	return
+end
+env.__SeoyulKingWaypoint = root.CFrame
+local p = root.Position
+print(("[킹피스] 좌표 저장: %.0f, %.0f, %.0f"):format(p.X, p.Y, p.Z))
+]==],
+		},
+		{
+			title = "킹피스 · 저장 좌표로 복귀",
+			code = [==[
+local env = (type(getgenv) == "function" and getgenv()) or _G
+local cf = env.__SeoyulKingWaypoint
+if not cf then
+	print("[킹피스] 저장된 좌표가 없어요. '현재 좌표 저장'을 먼저 실행하세요")
+	return
+end
+local lp = game:GetService("Players").LocalPlayer
+local root = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+if not root then
+	print("[킹피스] 캐릭터를 찾지 못했어요")
+	return
+end
+local ok, err = pcall(function()
+	root.CFrame = cf
+end)
+if ok then
+	print("[킹피스] 저장 좌표로 이동했어요 (클라이언트 전용 · 서버가 위치를 되돌릴 수 있어요)")
+else
+	print("[킹피스] 이동 실패: " .. tostring(err))
+end
+]==],
+		},
+		{
+			title = "킹피스 · 시야각 90으로",
+			code = [==[
+local cam = workspace.CurrentCamera
+if not cam then
+	print("[킹피스] 카메라를 찾지 못했어요")
+	return
+end
+cam.FieldOfView = 90
+print("[킹피스] 시야각을 90으로 맞췄어요 (기본값으로 되돌리려면 70)")
+]==],
+		},
+		{
+			title = "킹피스 · HUD (인원·FPS·PlaceId)",
+			code = [==[
+local env = (type(getgenv) == "function" and getgenv()) or _G
+if env.__SeoyulKingHud then
+	pcall(function()
+		env.__SeoyulKingHud:Destroy()
+	end)
+	env.__SeoyulKingHud = nil
+	print("[킹피스] HUD를 껐어요")
+	return
+end
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local gui = Instance.new("ScreenGui")
+gui.Name = "SeoyulKingHud"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+local label = Instance.new("TextLabel")
+label.Size = UDim2.fromOffset(230, 60)
+label.Position = UDim2.new(0, 12, 0, 12)
+label.BackgroundTransparency = 0.35
+label.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+label.TextColor3 = Color3.fromRGB(255, 255, 255)
+label.Font = Enum.Font.Code
+label.TextSize = 14
+label.TextXAlignment = Enum.TextXAlignment.Left
+label.Text = "킹피스 HUD"
+label.Parent = gui
+env.__SeoyulKingHud = gui
+local frames, acc = 0, 0
+local conn = RunService.RenderStepped:Connect(function(dt)
+	frames = frames + 1
+	acc = acc + dt
+	if acc < 0.5 then
+		return
+	end
+	local fps = frames / acc
+	frames, acc = 0, 0
+	local count = #Players:GetPlayers()
+	label.Text = ("킹피스 HUD\n인원 %d · FPS %.0f\nPlaceId %s"):format(count, fps, tostring(game.PlaceId))
+end)
+gui.Destroying:Connect(function()
+	pcall(function()
+		conn:Disconnect()
+	end)
+end)
+print("[킹피스] HUD를 켰어요 (다시 실행하면 꺼집니다)")
+]==],
+		},
+	}
+
+	local registered = {} -- { { id = n, title = "..." }, ... }
+	local byId = {}
+	local registeredOnce = false
+
+	-- UI 가 읽는 목록 (읽기 전용 사본)
+	function HubKing.GetFeatures()
+		local out = {}
+		for _, f in ipairs(registered) do
+			out[#out + 1] = { id = f.id, title = f.title }
+		end
+		return out
+	end
+
+	-- UI 상태 표시용 한 덩어리 값
+	function HubKing.GetUiSummary()
+		return {
+			gameKey     = GAME_KEY,
+			displayName = GAME_LABEL,
+			scriptCount = #registered,
+			featureCount = #registered,
+		}
+	end
+
+	function HubKing.GetGameKey()
+		return GAME_KEY
+	end
+
+	function HubKing.GetDisplayName()
+		return GAME_LABEL
+	end
+
+	-- id 로 기능 실행. (성공 여부, 메시지) 반환
+	function HubKing.RunFeature(id)
+		if not byId[id] then
+			return false, "등록되지 않은 킹피스 기능 id: " .. tostring(id)
+		end
+		return HubCore.RunScript(id)
+	end
+
+	-- HubCore 에 스크립트로 등록하고, 그 수를 HubGame 쪽 scriptCount 로 연동한다.
+	-- (여러 번 불려도 1회만 등록합니다.)
+	function HubKing.Register()
+		if registeredOnce then
+			return #registered
+		end
+		for _, f in ipairs(features) do
+			local id = HubCore.RegisterScript({
+				title = f.title,
+				game  = GAME_LABEL,
+				code  = f.code,
+			})
+			if id then
+				registered[#registered + 1] = { id = id, title = f.title }
+				byId[id] = f
+			end
+		end
+		registeredOnce = true
+		HubGame.RegisterScriptCount(GAME_KEY, #registered)
+		HubGame.ClearCache()
+		return #registered
+	end
+
+	-- [v2.2.0] AutoLoad 가 켜졌을 때 HubLoader 가 부르는 진입점.
+	-- 6개 기능을 자동 실행하지 않고 "쓸 준비"만 합니다. (성공 여부, 메시지) 반환
+	function HubKing.OnAutoLoad(gameInfo)
+		local ok, err = pcall(HubKing.Register)
+		if not ok then
+			return false, "킹피스 모듈 등록 오류: " .. tostring(err)
+		end
+		if #registered == 0 then
+			return false, "킹피스 모듈 준비 실패: 등록된 기능이 없어요"
+		end
+		return true, ("킹피스 모듈 준비 완료 (%d개 기능)"):format(#registered)
+	end
+
+	-- 시작 시 1회 등록: AutoLoad 가 꺼져 있어도 킹피스 탭에 6개 기능이 보이고
+	-- HubGame.GetUiState() 가 supported_ready(🟢) 를 돌려줍니다. (#196 / #210)
+	HubKing.Register()
+end
+
+-- ===== [KING LEGACY · HubLoader 연동] =====
+-- AutoLoad 가 켜진 채 킹피스가 감지되면 HubKing 모듈을 준비(등록)만 합니다.
+-- 6개 기능은 자동 실행하지 않고, 사용자가 킹피스 탭에서 직접 실행합니다.
+do
+	local function kingLegacyLoader(gameInfo)
+		return HubKing.OnAutoLoad(gameInfo)
+	end
+	local ok, reason = HubLoader.Register("kinglegacy", kingLegacyLoader)
+	if not ok then
+		warn("[서율 허브] 킹피스 모듈 로더 등록 실패: " .. tostring(reason))
+	end
+end
 
 -- ===== [UI 섹션] Rayfield 연결 =====
 local ALL_CATEGORY = "전체"
@@ -1211,6 +1660,56 @@ local function buildUI(Rayfield)
 	-- ---------- 0) 현재 게임 상태 (4분기 공용) ----------
 	local BADGE_ICON = { green = "🟢", yellow = "🟡", gray = "⚪", red = "🔴" }
 
+	-- ---------- 0-b) 자동 로드 상태 (v2.2.0 · HubLoader 실제 API 기준) ----------
+	-- 홈 상태줄과 설정 탭이 같은 값을 봅니다. 판단은 GetStatus().state 만으로 합니다. (#210)
+	local homeStatusLabel = nil -- 갱신 가능한 라벨(있으면) · 없으면 정적 문단
+	local homeStatusText = ""
+
+	local function loaderStatus()
+		local ok, st = pcall(HubLoader.GetStatus)
+		if ok and type(st) == "table" then
+			return st
+		end
+		return { state = "idle", enabled = false, loaded = false, message = "" }
+	end
+
+	-- 홈 상태줄 끝에 붙는 자동 로드 문구. 미지원/판별 실패는 기존 문구 그대로 둡니다.
+	local function loaderSuffix(st, ui)
+		ui = ui or HubGame.GetUiState()
+		if ui.kind ~= "supported_ready" and ui.kind ~= "supported_preparing" then
+			return ""
+		end
+		st = st or loaderStatus()
+		if st.state == "loaded" then
+			return " · 자동 로드 켜짐 · 로드 완료"
+		elseif st.state == "failed" then
+			return " · 전용 모듈 로드에 실패했어요 (설정 탭에서 다시 시도)"
+		elseif st.state == "not_registered" then
+			return " · 이 게임 모듈이 아직 등록되지 않았어요"
+		elseif st.state == "unsupported" then
+			return " · 지원 게임이 감지되지 않았어요"
+		end
+		if st.loaded then
+			return " · 자동 로드 꺼짐 (이미 불러온 기능 유지)"
+		end
+		return " · 자동 로드 꺼짐"
+	end
+
+	local function homeStatusTextFor(ui, st)
+		return (BADGE_ICON[ui.badge] or "•") .. " " .. ui.label .. loaderSuffix(st, ui)
+	end
+
+	local function refreshHomeStatus()
+		local ui = HubGame.GetUiState()
+		homeStatusText = homeStatusTextFor(ui, loaderStatus())
+		if homeStatusLabel then
+			pcall(function()
+				homeStatusLabel:Set(homeStatusText)
+			end)
+		end
+		return homeStatusText
+	end
+
 	-- [지원 게임 보기] 읽기 전용 목록 (상태와 상관없이 항상 같은 내용)
 	local function showSupportedGames()
 		local lines = {}
@@ -1223,9 +1722,24 @@ local function buildUI(Rayfield)
 		notify("지원 게임 목록", table.concat(lines, "\n"), 8)
 	end
 
-	-- ---------- 1) 홈 탭: 현재 게임 상태 + 검색 ----------
+	-- ---------- 1) 홈 탭: 현재 게임 상태 + 자동 로드 상태 + 검색 ----------
 	local HomeTab = Window:CreateTab("홈")
-	HomeTab:CreateSection((BADGE_ICON[uiState.badge] or "•") .. " " .. uiState.label)
+	HomeTab:CreateSection("현재 게임 상태")
+
+	-- 상태줄: CreateLabel 이 있는 Rayfield 면 토글 후 문구가 바로 바뀝니다.
+	-- 없으면 문단으로 한 번 보여 주고, 상태가 바뀌면 알림으로 알립니다.
+	homeStatusText = homeStatusTextFor(uiState, loaderStatus())
+	if type(HomeTab.CreateLabel) == "function" then
+		local okLabel, label = pcall(function()
+			return HomeTab:CreateLabel(homeStatusText)
+		end)
+		if okLabel and label ~= nil then
+			homeStatusLabel = label
+		end
+	end
+	if not homeStatusLabel then
+		addParagraph(HomeTab, "현재 게임 상태", homeStatusText)
+	end
 	if uiState.message then
 		addParagraph(HomeTab, "안내", uiState.message)
 	end
@@ -1544,6 +2058,93 @@ local function buildUI(Rayfield)
 		end,
 	})
 
+	SettingsTab:CreateSection("자동 로드 (게임 전용 모듈)")
+
+	local autoLoadToggle
+	local reverting = false -- 토글을 코드로 되돌릴 때 콜백이 다시 도는 것 방지
+
+	local function revertToggle()
+		if not autoLoadToggle then
+			return
+		end
+		reverting = true
+		pcall(function()
+			autoLoadToggle:Set(false)
+		end)
+		reverting = false
+	end
+
+	-- 실패 안내: 메시지 앞부분만 붙여 알림이 너무 길어지지 않게 합니다.
+	local function failText(message)
+		local m = tostring(message or "알 수 없는 오류")
+		if #m > 80 then
+			m = string.sub(m, 1, 80) .. "…"
+		end
+		return "로드에 실패했어요. 공통 유틸과 수동 실행은 그대로 쓸 수 있어요.\n" .. m
+	end
+
+	autoLoadToggle = SettingsTab:CreateToggle({
+		Name = "자동 로드 (지원 게임 전용 모듈)",
+		CurrentValue = HubLoader.IsEnabled(),
+		Flag = "AutoLoad",
+		Callback = function(value)
+			if reverting then
+				return
+			end
+
+			-- 미지원/판별 실패 게임에서는 켜지 않음
+			local ui = HubGame.GetUiState()
+			if value and ui.kind ~= "supported_ready" and ui.kind ~= "supported_preparing" then
+				notify("자동 로드", "지원하는 게임에서만 쓸 수 있어요.", 4)
+				revertToggle()
+				return
+			end
+
+			-- 첫 번째 반환값은 "loaded 여부"라서 성공 판단에는 쓰지 않고 상태값만 봅니다. (#210 정정)
+			local ok = pcall(HubLoader.SetEnabled, value)
+			local st = loaderStatus()
+
+			if not ok then
+				notify("자동 로드 실패", failText("SetEnabled 호출 오류"), 5)
+			elseif not value then
+				notify("자동 로드", "자동 로드를 껐어요. 이미 불러온 기능은 이번 접속 동안 유지돼요.", 4)
+			elseif st.state == "loaded" then
+				notify("자동 로드", "전용 모듈을 불러왔어요.", 4)
+			elseif st.state == "not_registered" then
+				notify("자동 로드", "이 게임 모듈이 아직 등록되지 않았어요.", 4)
+			elseif st.state == "failed" then
+				notify("자동 로드 실패", failText(st.message), 5)
+			elseif st.state == "unsupported" then
+				notify("자동 로드", "지원하는 게임에서만 쓸 수 있어요.", 4)
+				revertToggle()
+			end
+
+			refreshHomeStatus()
+		end,
+	})
+
+	-- 실패했을 때만 의미 있는 재시도 버튼. 자동 재시도는 하지 않습니다.
+	SettingsTab:CreateButton({
+		Name = "자동 로드 다시 시도",
+		Callback = function()
+			local before = loaderStatus()
+			if before.state ~= "failed" then
+				notify("자동 로드", "다시 시도할 내용이 없어요. (현재: " .. tostring(before.state) .. ")", 3)
+				return
+			end
+			local ok = pcall(HubLoader.Retry)
+			local st = loaderStatus()
+			if not ok then
+				notify("자동 로드 실패", failText("Retry 호출 오류"), 5)
+			elseif st.state == "loaded" then
+				notify("자동 로드", "전용 모듈을 불러왔어요.", 4)
+			else
+				notify("자동 로드 실패", failText(st.message), 5)
+			end
+			refreshHomeStatus()
+		end,
+	})
+
 	SettingsTab:CreateSection("즐겨찾기 파일 저장 (지원 실행기만)")
 	SettingsTab:CreateToggle({
 		Name = "즐겨찾기 파일 저장",
@@ -1623,6 +2224,12 @@ local function buildUI(Rayfield)
 	})
 
 	-- ---------- 시작 알림 (1회 · 감지 상태 한 줄 요약) ----------
+	-- 시작 시 AutoLoad 가 켜져 있으면(설정값 복원 등) 지금 감지 결과로 바로 로드합니다. (기본값 꺼짐)
+	if HubLoader.IsEnabled() then
+		HubLoader.Load(detected, true)
+		refreshHomeStatus()
+	end
+
 	local startupLine
 	if uiState.kind == "supported_ready" then
 		startupLine = detected.displayName .. " — 전용 스크립트 사용 가능"
@@ -1632,6 +2239,12 @@ local function buildUI(Rayfield)
 		startupLine = "지원하지 않는 게임 — 공통 유틸만 활성화"
 	else
 		startupLine = "게임 정보를 확인할 수 없어요 — 공통 유틸만 활성화"
+	end
+
+	-- 로드가 실제로 끝났을 때만 한 토막 붙입니다. (킹피스 모듈 로드됨)
+	local finalStatus = loaderStatus()
+	if finalStatus.state == "loaded" then
+		startupLine = startupLine .. " · " .. tostring(finalStatus.message or "게임 모듈 로드됨")
 	end
 
 	notify(

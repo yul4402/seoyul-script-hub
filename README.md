@@ -1,15 +1,58 @@
 # 서율 컴퍼니 스크립트 허브
 
-클라이언트 실행기(Executor)에서 **한 줄**로 불러와 쓰는 단일 파일 스크립트 허브입니다. (현재 버전 **v2.1.0**)
-UI는 오픈소스 라이브러리 [Rayfield](https://sirius.menu/rayfield)를 사용하고, 스크립트 데이터·안전 실행 엔진(`HubCore`)·클라이언트 유틸 엔진(`HubUtil`)·게임 감지 엔진(`HubGame`)이 이 파일 하나에 들어 있습니다.
+클라이언트 실행기(Executor)에서 **한 줄**로 불러와 쓰는 단일 파일 스크립트 허브입니다. (현재 버전 **v2.2.0**)
+UI는 오픈소스 라이브러리 [Rayfield](https://sirius.menu/rayfield)를 사용하고, 스크립트 데이터·안전 실행 엔진(`HubCore`)·클라이언트 유틸 엔진(`HubUtil`)·게임 감지 엔진(`HubGame`)·게임 전용 모듈 자동 로드 엔진(`HubLoader`)·킹피스 전용 모듈(`HubKing`)이 이 파일 하나에 들어 있습니다.
 
 ## 바로 실행하기
 
-실행기 콘솔에 아래 한 줄을 붙여 넣으면 됩니다. (v2.0.0 → v2.1.0 에서도 주소·명령은 그대로)
+실행기 콘솔에 아래 한 줄을 붙여 넣으면 됩니다. (v2.0.0 → v2.2.0 에서도 주소·명령은 그대로)
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script-hub/main/script-hub.lua"))()
 ```
+
+## v2.2.0: 2단계 — 게임 전용 모듈
+
+v2.1.0 의 게임 감지 위에 **게임 전용 모듈**을 얹었습니다. 감지된 게임에 맞는 모듈을 따로 불러오고, 그 모듈이 자기 스크립트를 허브에 등록합니다.
+
+### `HubLoader` 자동 로드 엔진
+
+- 감지된 게임에 등록된 모듈이 있으면 `HubLoader.Load()` 가 그 모듈을 불러옵니다. 모듈은 실패해도 허브를 죽이지 않고, `pcall` 로 감싸 상태값만 남깁니다.
+- 상태는 6가지입니다: `idle`(아직 호출 안 함) · `disabled`(꺼짐) · `unsupported`(미지원 게임) · `not_registered`(모듈 미등록) · `failed`(로드 실패) · `loaded`(로드 완료).
+- **자동 로드는 기본 꺼짐**입니다. 설정 탭에서 직접 켜야 하며, 켜고 끄는 값은 세션 단위로만 유지됩니다(파일 저장 없음).
+- 실패 뒤에는 **자동으로 다시 시도하지 않습니다.** 설정 탭의 **[자동 로드 다시 시도]** 를 눌렀을 때만 `failed` 상태에서 한 번 더 시도합니다.
+- 미지원/판별 불가 게임에서는 토글을 켜도 **UI 단계에서 먼저 막고** 로드 자체를 시도하지 않습니다.
+
+| `state` | 홈 상태줄 끝에 붙는 문구 | 설정 토글 |
+|---|---|---|
+| `idle` | ` · 자동 로드 꺼짐` | 켜면 `loaded` / `failed` / `not_registered` 로 |
+| `disabled` | ` · 자동 로드 꺼짐` (로드 이력이 있으면 ` · 자동 로드 꺼짐 (이미 불러온 기능 유지)`) | 유지 |
+| `loaded` | ` · 자동 로드 켜짐 · 로드 완료` | 유지 |
+| `failed` | ` · 전용 모듈 로드에 실패했어요 (설정 탭에서 다시 시도)` | 유지(켜짐) |
+| `not_registered` | ` · 이 게임 모듈이 아직 등록되지 않았어요` | 유지 |
+| `unsupported` | 문구 없음(기존 4분기 안내 그대로) | 자동으로 꺼짐 |
+
+### 킹피스 1차 전용 기능 6종 (`HubKing`)
+
+킹피스 감지 시 전용 모듈이 자기 기능 6종을 허브에 **등록**합니다. 등록만 하고 **자동 실행은 하지 않으며**, 킹피스 탭 카드나 검색에서 직접 실행합니다.
+
+| # | 기능 | 하는 일 |
+|---|---|---|
+| 1 | **내 캐릭터 상태** | 체력·최대 체력, 현재 좌표를 콘솔에 출력 |
+| 2 | **서버 플레이어 목록** | 같은 서버의 플레이어 이름과 내 위치로부터의 거리를 콘솔에 출력 |
+| 3 | **현재 좌표 저장** | 지금 위치를 실행기 환경(`getgenv()`/`_G`)에 저장 |
+| 4 | **저장 좌표로 복귀** | 저장한 좌표로 이동 (클라이언트 전용, 서버가 위치를 되돌릴 수 있음) |
+| 5 | **시야각 90으로** | 카메라 `FieldOfView` 를 90으로 (되돌리려면 70) |
+| 6 | **HUD (인원·FPS·PlaceId)** | 화면 왼쪽 위에 서버 인원·FPS·PlaceId HUD 표시 (다시 누르면 끔) |
+
+- 6종 모두 **100% 클라이언트 전용**이며 서버 명령·RemoteEvent 를 쓰지 않습니다.
+- 등록된 개수가 `HubGame` 의 `scriptCount` 로 그대로 연동되어, 킹피스는 이제 시작부터 `supported_ready`(🟢) 이고 킹피스 탭에 6개 카드가 보입니다.
+
+### UI: 자동 로드 토글 · 홈 상태줄 · [다시 시도]
+
+- **홈 탭 상태줄**: 기존 게임 상태 배지·안내 옆에 자동 로드 상태를 덧붙여 보여 줍니다. Rayfield 가 `CreateLabel` 을 지원하면 토글 후 문구가 **바로 갱신**되고, 없으면 문단으로 한 번 보여 줍니다.
+- **설정 탭 `자동 로드 (지원 게임 전용 모듈)` 토글**: 켜고 끄기. 미지원 게임에서 켜면 안내 알림 뒤 토글이 **자동으로 되돌아갑니다**(콜백 재진입 방지 가드 포함).
+- **설정 탭 `자동 로드 다시 시도` 버튼**: `failed` 상태에서만 동작하고, 그 외에는 "다시 시도할 내용이 없어요" 안내만 뜹니다.
 
 ## v2.1.0: 지원 게임 자동 감지
 
@@ -35,7 +78,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script
 | `unknown` | ⚪ 게임 정보를 확인할 수 없어요 | 홈 · 공통 · 즐겨찾기 · 유틸 · 설정 (**전체·게임 탭 없음**) | 감지 실패, 공통 유틸은 그대로 사용 가능 |
 
 - `unknown` 은 PlaceId·UniverseId 를 둘 다 읽지 못했거나(0/nil) 감지 중 오류가 난 경우입니다. 이때도 허브는 죽지 않고 공통 유틸로 정상 동작합니다.
-- `supported_preparing` 은 지원 게임으로 감지됐지만 그 게임 전용 스크립트가 아직 0개일 때입니다. 현재 킹피스가 이 상태이며, 게임 탭에는 "준비 중" 안내만 표시됩니다.
+- `supported_preparing` 은 지원 게임으로 감지됐지만 그 게임 전용 스크립트가 아직 0개일 때입니다. v2.2.0 부터는 킹피스 기능 6종이 시작 시 등록되므로 실제 킹피스에서는 🟢 `supported_ready` 로 열리고, 준비 중(🟡)은 모듈 등록이 실패한 경우에만 나옵니다.
 - 홈 탭의 **[🎮 지원 게임 보기]** 버튼을 누르면 지원 중인 게임과 UniverseId 목록을 읽기 전용 알림으로 보여 줍니다.
 
 ### 스코프 필터 (탭이 줄어드는 이유)
@@ -50,12 +93,12 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script
 
 | 탭 | 기능 |
 |---|---|
-| **홈** | 현재 게임 상태(배지·안내 문구), **[🎮 지원 게임 보기]**, 검색어 입력(제목·게임 이름, 대소문자 무시) → 검색 결과 드롭다운 → 선택한 스크립트 실행, 검색어 지우기, 허브 정보 |
-| **전체** | 지원 게임에서는 "공통 + 현재 게임" 스크립트. 미지원/알 수 없음 상태에서는 숨김 |
-| **공통 / 게임별 탭** | 등록된 스크립트마다 `▶ 실행` 버튼과 `☆ 즐겨찾기 토글` 버튼. 실행 결과는 Rayfield 알림으로 성공/실패 표시 |
+| **홈** | 현재 게임 상태(배지·안내 문구)·자동 로드 상태줄, **[🎮 지원 게임 보기]**, 검색어 입력(제목·게임 이름, 대소문자 무시) → 검색 결과 드롭다운 → 선택한 스크립트 실행, 검색어 지우기, 허브 정보 |
+| **전체** | 지원 게임에서는 "공통 + 현재 게임" 스크립트(킹피스 기준 9개). 미지원/알 수 없음 상태에서는 숨김 |
+| **공통 / 게임별 탭** | 등록된 스크립트마다 `▶ 실행` 버튼과 `☆ 즐겨찾기 토글` 버튼. 실행 결과는 Rayfield 알림으로 성공/실패 표시. **킹피스** 탭에는 전용 기능 6종 |
 | **즐겨찾기** | 즐겨찾기 목록에서 골라 실행 + 스크립트별 켜고 끄기 토글 |
 | **유틸** | 걷기 속도 슬라이더, 점프력 슬라이더, 무한 점프 토글, FPS 부스터 버튼, 전체 원상복구(Cleanup) 버튼 |
-| **설정** | 실행 결과 알림 켜기/끄기, 즐겨찾기 파일 저장(지원 실행기만), 저장/불러오기 버튼, 허브 닫기(Cleanup 자동) |
+| **설정** | 실행 결과 알림 켜기/끄기, **자동 로드 토글·다시 시도 버튼**, 즐겨찾기 파일 저장(지원 실행기만), 저장/불러오기 버튼, 허브 닫기(Cleanup 자동) |
 
 ## 유틸 탭 자세히
 
@@ -74,14 +117,24 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script
 ## 설정 탭 자세히
 
 - **실행 결과 알림** (기본 켜짐): 끄면 실행 성공·검색 결과 알림을 생략합니다. **실패·오류 알림은 항상 표시**됩니다.
+- **자동 로드 (지원 게임 전용 모듈)** (기본 꺼짐): 켜면 감지된 게임의 전용 모듈을 불러옵니다. 미지원/판별 불가 게임에서 켜면 안내 알림 뒤 토글이 자동으로 돌아갑니다. 켜고 끈 값은 세션 동안만 유지됩니다.
+- **자동 로드 다시 시도**: `failed` 일 때만 동작합니다. 실패 원인은 알림에 80자까지 표시합니다.
 - **즐겨찾기 파일 저장** (기본 켜짐): 실행기가 `writefile`/`readfile`/`isfile` 을 지원하면 즐겨찾기 ID 를 `seoyul_hub_favs.json` 에 저장하고 시작할 때 복원합니다. 지원하지 않는 실행기에서는 아무 에러 없이 조용히 넘어갑니다(즐겨찾기는 그 세션에만 유지).
 - **지금 즐겨찾기 저장 / 저장된 즐겨찾기 불러오기 / 파일 저장 지원 확인** 버튼으로 수동 제어·확인.
 - **허브 닫기**: `Rayfield:Destroy()` 전에 Cleanup 을 자동 실행해서 이동 속도·점프력·재질을 원래대로 돌려놓습니다.
+
+## 킹피스 전용 기능 자세히
+
+- 시작 시 `HubKing.Register()` 가 6종을 허브 스크립트로 **등록만** 합니다(자동 실행 없음). 여러 번 불려도 1회만 등록합니다.
+- 자동 로드가 켜져 있으면 `HubLoader` 가 `HubKing.OnAutoLoad()` 를 불러 "킹피스 모듈 준비 완료 (6개 기능)" 를 돌려줍니다. 이때도 6종을 실행하지는 않습니다.
+- 실행 결과는 다른 스크립트와 똑같이 `pcall` + `loadstring` 으로 감싸여, 하나가 실패해도 허브 창은 살아 있습니다.
+- 저장 좌표는 실행기 환경(`getgenv()`/`_G`)에만 있고, 실행기를 닫으면 사라집니다.
 
 ## 안전 설계
 
 - **서버 명령·RemoteEvent를 쓰지 않습니다.** 모든 코드는 클라이언트에서만 실행됩니다.
 - 게임 감지는 `PlaceId`·`GameId` 같은 읽기 전용 값을 보는 것뿐이며, 게임이나 서버에 어떤 요청도 보내지 않습니다. 감지 중 오류는 `pcall` 로 흡수해 상태를 `unknown` 으로만 낮춥니다.
+- 자동 로드도 클라이언트 안에서 모듈 함수를 부르는 것뿐입니다. 모듈 로드가 실패해도 `pcall` 로 잡아 상태값(`failed`)만 남기고, 공통 스크립트·유틸은 그대로 쓸 수 있습니다.
 - 스크립트 실행은 `pcall` + `loadstring`으로 감싸서, 스크립트 하나가 에러를 내도 허브 창은 죽지 않고 "실행 실패" 알림만 뜹니다.
 - 유틸 기능은 전부 `pcall` 로 감싸고, 실행기·게임에 따라 없는 API(`writefile`, `readfile`, `JumpRequest`, `UseJumpPower` 등)는 조용히 건너뜁니다.
 - Rayfield 로더를 못 받으면 콘솔 경고 + 코어 알림만 남기고 조용히 종료합니다.
@@ -95,6 +148,8 @@ HubCore.GetCategories()          -- { "전체", "즐겨찾기", 게임별... } (
 HubCore.GetScripts(category, q)  -- 복사본 목록 반환 (UI에서 수정해도 원본 유지)
 HubCore.ToggleFavorite(id)       -- (성공, 새 상태|에러 메시지)
 HubCore.RunScript(id)            -- pcall + loadstring 안전 실행, (성공, 메시지)
+HubCore.RegisterScript(data)     -- 게임 모듈이 스크립트 등록, 등록된 id 반환 (실패 시 nil, 이유)
+HubCore.CountScripts(gameName)   -- 전체(또는 그 게임) 등록 개수
 
 -- [UTIL 섹션] 클라이언트 유틸 엔진
 HubUtil.SetWalkSpeed(value)      -- 걷기 속도 적용 (원래 값 자동 백업)
@@ -106,14 +161,31 @@ HubUtil.Cleanup()                -- 등록된 복구 함수 역순 pcall 실행
 HubUtil.IsCleaning()             -- 복구 중 재진입 방지용
 
 -- [HubGame 섹션] 게임 감지 + 스코프 필터 + 4상태 판정
-HubGame.Detect(placeId, gameId)  -- 순수 함수: placeId/gameId → supported|unsupported|unknown
-HubGame.GetCurrent(force)        -- 현재 상태 (첫 호출만 실제 감지, force=true 면 캐시 무시)
-HubGame.ClearCache()             -- 캐시 비우기
-HubGame.GetSupportedGames()      -- 지원 게임 목록 (gameKey, displayName, universeId)
-HubGame.SetGameScope(gameKey)    -- 스코프 지정 (nil/"전체" = 전체)
-HubGame.GetGameScope()           -- 지금 스코프
-HubGame.ApplyDetectedScope()     -- 현재 게임 기준 기본 스코프 적용
-HubGame.GetUiState()             -- UI 분기값: kind = supported_ready|supported_preparing|unsupported|unknown
+HubGame.Detect(placeId, gameId)         -- 순수 함수: placeId/gameId → supported|unsupported|unknown
+HubGame.GetCurrent(force)               -- 현재 상태 (첫 호출만 실제 감지, force=true 면 캐시 무시)
+HubGame.ClearCache()                    -- 캐시 비우기
+HubGame.GetSupportedGames()             -- 지원 게임 목록 (gameKey, displayName, universeId)
+HubGame.SetGameScope(gameKey)           -- 스코프 지정 (nil/"전체" = 전체)
+HubGame.GetGameScope()                  -- 지금 스코프
+HubGame.ApplyDetectedScope()            -- 현재 게임 기준 기본 스코프 적용
+HubGame.GetUiState()                    -- UI 분기값: kind = supported_ready|supported_preparing|unsupported|unknown
+HubGame.RegisterScriptCount(gameKey, n) -- 모듈이 실제 등록 개수를 알려 줄 때 (scriptCount 갱신 + 캐시 비움)
+
+-- [HubLoader 섹션] 게임 전용 모듈 자동 로드
+HubLoader.Register(gameKey, module)     -- gameKey → 모듈 { OnAutoLoad = function(gameInfo) ... end }
+HubLoader.GetStatus()                   -- { state, enabled, loaded, gameKey, message }
+HubLoader.IsEnabled()                   -- 자동 로드 켜짐 여부
+HubLoader.IsLoaded(gameKey)             -- 그 게임 모듈을 이미 불러왔는지
+HubLoader.Load(gameInfo, enabled)       -- (loaded 여부, 상태) — gameInfo 없으면 GetCurrent() 사용
+HubLoader.SetEnabled(enabled)           -- 켜고 끄기 (끄면 이미 불러온 기능은 유지)
+HubLoader.Retry()                       -- failed 일 때만 한 번 더 시도
+
+-- [KING LEGACY 섹션] 킹피스 전용 모듈
+HubKing.Register()                      -- 기능 6종을 HubCore 에 등록 (1회만) + scriptCount 연동
+HubKing.OnAutoLoad(gameInfo)            -- HubLoader 진입점 — 등록만, (성공, 메시지) 반환
+HubKing.RunFeature(id)                  -- 등록된 킹피스 기능 실행 (성공, 메시지)
+HubKing.GetFeatures()                   -- { {id, title}, ... }
+HubKing.GetUiSummary()                  -- UI 표시용 { gameKey, displayName, scriptCount, featureCount }
 
 -- [UI 섹션] Rayfield:CreateWindow → 탭/입력/드롭다운/버튼/토글/슬라이더 생성
 ```
@@ -138,7 +210,7 @@ HubGame 섹션의 `SUPPORTED` 목록에 정의를 한 줄 추가하면 감지·�
 local MY_GAME = {
     gameKey     = "mygame",
     displayName = "내 게임",
-    universeId  = 0000000000,          -- game.GameId
+    universeId  = 0000000000,           -- game.GameId
     scriptCount = 0,                    -- 전용 스크립트 개수 (0이면 supported_preparing)
     placeIds    = { [0000000000] = true }, -- game.PlaceId 들
 }
@@ -147,22 +219,44 @@ local SUPPORTED = { KING_LEGACY, MY_GAME }
 
 `scripts` 의 `game` 값은 `HubGame` 의 `GAME_ALIASES`(예: `["킹피스"] = "kinglegacy"`)로 정규화되므로, 새 게임을 넣을 때 별칭도 한 줄 맞춰 주세요.
 
+### 게임 전용 모듈 추가하는 법
+
+새 게임 모듈은 함수 두 개만 만들면 됩니다. 등록 개수를 꼭 `HubGame.RegisterScriptCount` 로 알려 주세요(그래야 `supported_preparing` → `supported_ready` 로 바뀝니다).
+
+```lua
+local MyGame = {}
+function MyGame.OnAutoLoad(gameInfo)          -- 자동 로드 시 불릴 진입점
+    local id = HubCore.RegisterScript({ title = "내 게임 · 기능", game = "내 게임", code = [[ ... ]] })
+    if not id then return false, "등록 실패" end
+    HubGame.RegisterScriptCount("mygame", 1)
+    HubGame.ClearCache()
+    return true, "내 게임 모듈 준비 완료 (1개 기능)"
+end
+HubLoader.Register("mygame", MyGame)
+```
+
 ## 검증
 
-v2.1.0 기준 (Lua 5.1 / 5.2 / 5.3 / 5.4 / LuaJIT 2.1):
+v2.2.0 기준 (Lua 5.1 / 5.2 / 5.3 / 5.4 / LuaJIT 2.1):
 
-- **전체 파일 문법 검사 통과**, 5개 런타임 **컴파일 5/5 PASS**
-- 실제 Rayfield API 시그니처(`CreateWindow`, `CreateTab`, `CreateSection`, `CreateParagraph`, `CreateInput`, `CreateDropdown`, `CreateButton`, `CreateToggle`, `CreateSlider`, `Notify`, `Refresh`, `Set`, `Destroy`)를 모사한 테스트 환경에서 **런타임 12케이스 · 검사 307개 FAIL 0**
-  - 감지: 킹피스 본편 `4520749081` / Second Sea `6381829480` / Third Sea `15759515082` / Golden Arena `5931540094` → `supported_preparing`, UniverseId `1451439645` 만 일치해도 지원 판정
-  - 미지원(`12345`/`99999`) → `unsupported`, `0`/`0`·`nil`/`nil`·`GetService` 오류 → `unknown`
-  - `scriptCount = 1` 변형 → `supported_ready`
-  - 상태별 탭 구성·홈 배지·안내 문구·시작 알림 문구, [🎮 지원 게임 보기] 알림 내용
-  - 모든 상태에서 공통 스크립트 3개 노출·실행(`loadstring`), 유틸 5종 접근
-  - Rayfield `HttpGet` 차단 → 창 없이 경고 + StarterGui 알림, `CreateParagraph` 미지원 → 섹션 폴백
-  - 스크립트 실행·검색·즐겨찾기 동기화·파일 저장/복원, 유틸 적용/리스폰 재적용/Cleanup 원복
-- Rayfield 는 목(mock)으로 검증했습니다. 실기기(실행기)에서의 시각 확인은 별도로 필요합니다.
+- **전체 파일 문법(컴파일) 검사 5개 런타임 5/5 PASS**
+- 실제 Rayfield API 시그니처(`CreateWindow`, `CreateTab`, `CreateSection`, `CreateLabel`, `CreateParagraph`, `CreateInput`, `CreateDropdown`, `CreateButton`, `CreateToggle`, `CreateSlider`, `Notify`, `Refresh`, `Set`, `Destroy`)를 모사한 테스트 환경에서 **런타임 21개 시나리오 · 검사 399개 FAIL 0**
+  - 감지: 킹피스 본편 `4520749081` / Second Sea `6381829480` / Third Sea `15759515082` / Golden Arena `5931540094`, UniverseId `1451439645` 만 일치해도 지원 판정 → `supported_ready` · 킹피스 탭 6개
+  - 미지원(`12345`/`99999`) · 판별 불가(`0`/`0`·`nil`/`nil`·`GetService` 오류) → 각 분기 탭 구성·공통 3개·유틸 5종 유지
+  - 자동 로드: 켜기(`loaded`) → 끄기(`disabled`, 실패 알림 없음) · 로드 실패 → `failed` → **[다시 시도]** → `loaded` · 로드 예외 → 계속 `failed` · 모듈 미등록 → `not_registered` · 미지원 게임에서 토글 켜기 → 자동 꺼짐 · 시작부터 켜짐 → 시작 시 1회 로드
+  - UI 폴백: `CreateLabel` 없음 → 문단 폴백 · `CreateParagraph` 없음 → 섹션 폴백 · Rayfield `HttpGet` 차단 → 창 없이 경고 + StarterGui 알림
+  - 스크립트 실행·검색·즐겨찾기 동기화·파일 저장/복원, 유틸 적용/리스폰 재적용/Cleanup 원복, 정적 구조 검사(`HUB_VERSION 2.2.0`, 필수 API 존재, 섹션 순서)
+- Rayfield 는 목(mock)과 실제 API 소스 대조로 검증했습니다. 실기기(실행기)에서의 시각 확인은 별도로 필요합니다.
 
 ## 변경 기록
+
+### v2.2.0
+
+- **게임 전용 모듈 자동 로드** (`HubLoader` 섹션): `idle·disabled·unsupported·not_registered·failed·loaded` 6상태, `Register`·`Load`·`SetEnabled`·`Retry`·`GetStatus`
+- **킹피스 1차 전용 기능 6종** (`HubKing` 섹션): 내 캐릭터 상태 · 서버 플레이어 목록 · 현재 좌표 저장 · 저장 좌표로 복귀 · 시야각 90으로 · HUD(인원·FPS·PlaceId). 시작 시 등록만, 자동 실행 없음
+- **모듈용 등록 API**: `HubCore.RegisterScript` · `HubCore.CountScripts` · `HubGame.RegisterScriptCount` — 등록 개수가 `scriptCount`·UI 상태에 바로 반영
+- **UI**: 설정 탭 `자동 로드` 토글과 `[다시 시도]` 버튼, 홈 상태줄에 자동 로드 상태 표시(`CreateLabel` 있으면 즉시 갱신)
+- 실행 명령·감지·유틸·설정의 기존 기능은 v2.1.0 그대로 (하위 호환)
 
 ### v2.1.0
 
