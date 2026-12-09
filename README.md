@@ -1,15 +1,25 @@
 # 서율 컴퍼니 스크립트 허브
 
-클라이언트 실행기(Executor)에서 **한 줄**로 불러와 쓰는 단일 파일 스크립트 허브입니다. (현재 버전 **v2.2.0**)
-UI는 오픈소스 라이브러리 [Rayfield](https://sirius.menu/rayfield)를 사용하고, 스크립트 데이터·안전 실행 엔진(`HubCore`)·클라이언트 유틸 엔진(`HubUtil`)·게임 감지 엔진(`HubGame`)·게임 전용 모듈 자동 로드 엔진(`HubLoader`)·킹피스 전용 모듈(`HubKing`)이 이 파일 하나에 들어 있습니다.
+클라이언트 실행기(Executor)에서 **한 줄**로 불러와 쓰는 단일 파일 스크립트 허브입니다. (현재 버전 **v2.3.6**)
+UI는 오픈소스 라이브러리 [Rayfield](https://sirius.menu/rayfield)를 사용하고, 스크립트 데이터·안전 실행 엔진(`HubCore`)·클라이언트 유틸 엔진(`HubUtil`)·게임 감지 엔진(`HubGame`)·게임 전용 모듈 자동 로드 엔진(`HubLoader`)·킹피스 전용 모듈(`HubKing`)·키 검증 게이트(`KeyGate`)·P 스플래시(`IntroSplash`)가 이 파일 하나에 들어 있습니다.
 
 ## 바로 실행하기
 
-실행기 콘솔에 아래 한 줄을 붙여 넣으면 됩니다. (v2.0.0 → v2.2.0 에서도 주소·명령은 그대로)
+실행기 콘솔에 아래 한 줄을 붙여 넣으면 됩니다. (v2.0.0 이후 주소·명령은 그대로)
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script-hub/main/script-hub.lua"))()
 ```
+
+v2.3.6 부터는 **키가 있어야 기능이 열립니다.** 디스코드 PickleHub 서버 `#get-key` 에서 `🔑 Get 24h Key` 를 누른 뒤, 허브 창이 뜨면 키를 넣으세요. 실행기에 `getgenv().script_key` 가 있으면 자동으로 인증합니다.
+
+## v2.3.6: 키 검증(KeyGate) · 영어 UI · P 스플래시
+
+- **키 검증(KeyGate)**: 실행하면 PickleHub 검증 서버(`https://picklehub-keys.picklehub.workers.dev/v1/key/verify`)로 키를 `POST` 하고, 유효한 키를 받은 기기에서만 기능이 열립니다. 서버에는 키 원문이 아니라 SHA-256 해시만 저장됩니다.
+- **기기 1대 결속(HWID)**: 첫 검증 때 실행기의 기기 ID 가 그 키에 묶입니다. 기기를 바꾸면 `#get-key` 의 `🔄 Reset HWID` 로 초기화하세요. 기기 ID 를 읽을 수 없는 실행기에서는 보안상 실행을 막습니다(fail-closed).
+- **영어 UI**: 사용자에게 보이는 탭·버튼·안내·알림 문구를 모두 영어로 통일했습니다.
+- **P 스플래시**: 실행 직후 초록 배경 위에 P 로고가 뜨고, 회전하는 링이 위에서 내려와 P 주위를 돕니다. 로딩 진행률이 차오른 뒤 링이 아래로 빠지고 P 가 페이드아웃되면서 허브 창이 열립니다. (P는 화면 중앙 고정 · 링만 분리해 회전·퇴장)
+- **실기 수정**: `Compat.waitGameLoaded` 가 로블록스 `game`(type 이 `userdata`)을 table 로 오판해 매 실행마다 15초를 기다리던 문제를 고쳤습니다. 요청 본문용 `jsonEscape` 도 문자를 지우는 방식에서 정상 이스케이프로 바꿨습니다.
 
 ## v2.2.0: 2단계 — 게임 전용 모듈
 
@@ -249,6 +259,13 @@ v2.2.0 기준 (Lua 5.1 / 5.2 / 5.3 / 5.4 / LuaJIT 2.1):
 - Rayfield 는 목(mock)과 실제 API 소스 대조로 검증했습니다. 실기기(실행기)에서의 시각 확인은 별도로 필요합니다.
 
 ## 변경 기록
+
+### v2.3.6
+
+- **KeyGate 키 검증**: `POST {key, game_id, client_version, hwid}` → `200 {status:"authorized", session_token, expires_at}` 계약 v1. 거부 코드별 안내(`invalid_key`·`expired`·`revoked`·`rate_limited`·`unavailable`·`hwid_mismatch`)
+- **기기 결속(HWID)** 과 **기존 키 복구**: 같은 사람이 다시 발급을 요청하면 새 키 대신 기존 키 상태를 돌려주고, 기기 변경 시 Reset HWID
+- **영어 UI 전환**과 **P 스플래시**(실제 P 로고 PNG · 회전 링 · 로딩 진행률 · 로드 완료 후 퇴장)
+- **실기 수정**: `waitGameLoaded` 의 `type(game)` 오판으로 인한 15초 대기 제거, `jsonEscape` 정상화
 
 ### v2.2.0
 
