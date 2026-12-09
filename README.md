@@ -1,6 +1,6 @@
 # 서율 컴퍼니 스크립트 허브
 
-클라이언트 실행기(Executor)에서 **한 줄**로 불러와 쓰는 단일 파일 스크립트 허브입니다. (현재 버전 **v2.3.6**)
+클라이언트 실행기(Executor)에서 **한 줄**로 불러와 쓰는 단일 파일 스크립트 허브입니다. (현재 버전 **v2.3.7**)
 UI는 오픈소스 라이브러리 [Rayfield](https://sirius.menu/rayfield)를 사용하고, 스크립트 데이터·안전 실행 엔진(`HubCore`)·클라이언트 유틸 엔진(`HubUtil`)·게임 감지 엔진(`HubGame`)·게임 전용 모듈 자동 로드 엔진(`HubLoader`)·킹피스 전용 모듈(`HubKing`)·키 검증 게이트(`KeyGate`)·P 스플래시(`IntroSplash`)가 이 파일 하나에 들어 있습니다.
 
 ## 바로 실행하기
@@ -11,9 +11,9 @@ UI는 오픈소스 라이브러리 [Rayfield](https://sirius.menu/rayfield)를 �
 loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script-hub/main/script-hub.lua"))()
 ```
 
-v2.3.6 부터는 **키가 있어야 기능이 열립니다.** 디스코드 PickleHub 서버 `#get-key` 에서 `🔑 Get 24h Key` 를 누른 뒤, 허브 창이 뜨면 키를 넣으세요. 실행기에 `getgenv().script_key` 가 있으면 자동으로 인증합니다.
+v2.3.7 부터는 **키가 있어야 기능이 열립니다.** 디스코드 PickleHub 서버 `#get-key` 에서 `🔑 Get 24h Key` 를 누른 뒤, 허브 창이 뜨면 키를 넣으세요. 실행기에 `getgenv().script_key` 가 있으면 자동으로 인증합니다.
 
-## v2.3.6: 키 검증(KeyGate) · 영어 UI · P 스플래시
+## v2.3.7: 키 검증(KeyGate) · 영어 UI · P 스플래시
 
 - **키 검증(KeyGate)**: 실행하면 PickleHub 검증 서버(`https://picklehub-keys.picklehub.workers.dev/v1/key/verify`)로 키를 `POST` 하고, 유효한 키를 받은 기기에서만 기능이 열립니다. 서버에는 키 원문이 아니라 SHA-256 해시만 저장됩니다.
 - **기기 1대 결속(HWID)**: 첫 검증 때 실행기의 기기 ID 가 그 키에 묶입니다. 기기를 바꾸면 `#get-key` 의 `🔄 Reset HWID` 로 초기화하세요. 기기 ID 를 읽을 수 없는 실행기에서는 보안상 실행을 막습니다(fail-closed).
@@ -247,6 +247,8 @@ HubLoader.Register("mygame", MyGame)
 
 ## 검증
 
+v2.3.7 기준: `test/run_tests.py` **정적 검사 107개 · 런타임 23개 시나리오 전부 PASS (FAIL 0)** — Lua 5.1 문법 컴파일, 사용자 노출 한글 0건, 버전·섹션·내장 로고 PNG, 실행기 호환 시나리오 11종과 키 검증 흐름을 포함합니다.
+
 v2.2.0 기준 (Lua 5.1 / 5.2 / 5.3 / 5.4 / LuaJIT 2.1):
 
 - **전체 파일 문법(컴파일) 검사 5개 런타임 5/5 PASS**
@@ -259,6 +261,10 @@ v2.2.0 기준 (Lua 5.1 / 5.2 / 5.3 / 5.4 / LuaJIT 2.1):
 - Rayfield 는 목(mock)과 실제 API 소스 대조로 검증했습니다. 실기기(실행기)에서의 시각 확인은 별도로 필요합니다.
 
 ## 변경 기록
+
+### v2.3.7
+
+- **버전 표기 통일**: 코드 `HUB_VERSION`·머리말·이 문서·디스코드 `#loader` 패널 표기를 모두 `v2.3.7` 로 맞췄습니다. 기능 변경은 없고 아래 v2.3.6 내용과 같은 파일입니다.
 
 ### v2.3.6
 

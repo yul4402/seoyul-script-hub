@@ -1,7 +1,8 @@
 --[[
-	PickleHub 스크립트 허브 (v2.3.6)
+	PickleHub 스크립트 허브 (v2.3.7)
+	- v2.3.7: P 고정 + 로딩 링 분리 모션(RingGroup: 위에서 내려와 P 주변 회전 후 아래로 퇴장) · 단계 사이 랜덤 진행률(1%씩 일정 상승이 아니라 0.18~0.52s 간격·1~6% 보폭으로 불규칙 상승, 30% 정체와 주작 티 제거) · UIScale 등장/퇴장 · 헤일로 펄스를 링에 부착
+	- v2.3.7 실기 수정: game userdata 15초 대기 제거(waitGameLoaded) · jsonEscape 따옴표/역슬래시 정상 이스케이프 · 링이 안 돌던 RunService type() 검사 제거(RenderStepped→Stepped→Heartbeat) · PICKLEHUB/Loading 글씨가 CanvasGroup 모드에서 안 보이던 TextTransparency 수정 · 65%에서 멈추지 않도록 6.5초 워치독 + buildUI 중간 진행률(75/85%)
 	- v2.3.6: 실제 P 로고 PNG(getcustomasset) 스플래시 + 로딩 링·진행률 · 실제 로드 완료 후 퇴장(Begin→로드→Finish) · 사용자 노출 UI 전체 영어 통일
-	- v2.3.6 실기 수정: 링이 안 돌던 RunService type() 검사 제거(RenderStepped→Stepped→Heartbeat) · PICKLEHUB/Loading 글씨가 CanvasGroup 모드에서 안 보이던 TextTransparency 수정 · 65%에서 멈추지 않도록 6.5초 워치독 + buildUI 중간 진행률(75/85%) · P 로고를 링 정중앙에 정렬
 	- v2.3.5: script_key 자동 인증 · HWID 전송 · PickleHub 검증 서버 연동
 	- 100% 클라이언트 실행기 전용: 서버 명령, RemoteEvent를 쓰지 않습니다.
 	- 맨 위 [SPLASH 섹션] = 풀스크린 초록 + 실제 P 로고 PNG(writefile + getcustomasset, 실패 시 PICKLEHUB 타이포그래피) + 회전 링 + Loading 진행률 인트로
@@ -16,7 +17,7 @@
 	  loadstring(game:HttpGet("https://raw.githubusercontent.com/yul4402/seoyul-script-hub/main/script-hub.lua"))()
 ]]
 
-local HUB_VERSION = "2.3.6"
+local HUB_VERSION = "2.3.7"
 -- Rayfield 로더 주소. 첫 주소가 실패하면 다음 주소를 차례로 시도합니다.
 local RAYFIELD_URL = "https://sirius.menu/rayfield" -- Rayfield 공식 로더 (200 OK 확인됨)
 -- 예비 주소. 주소를 확인한 것만 여기에 넣으면 자동으로 순서대로 시도합니다. (지금은 비어 있음)
